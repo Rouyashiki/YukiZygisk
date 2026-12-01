@@ -158,7 +158,7 @@ function renderStatus() {
     ${state.status.safe_mode ? `<div class="alert warning">${icon("shield-alert")}<div><strong>${escapeHtml(t("status.safeModeTitle"))}</strong><p>${escapeHtml(t("status.safeModeBody"))}</p><p>${escapeHtml(state.status.safe_mode_zygote)} \u00b7 ${escapeHtml(state.status.zygote_crashes)}</p></div></div>` : ""}
     <div class="metrics">
       ${metric(t("status.zygiskModules"), state.statusReady ? state.status.modules.length : "\u2014")}
-      ${metric(t("status.nativeModules"), state.statusReady ? nativeGroups().length : "\u2014")}
+      ${state.status.native_modules_disabled ? "" : metric(t("status.nativeModules"), state.statusReady ? nativeGroups().length : "\u2014")}
     </div>
     <section class="section">${sectionHeader(t("status.zygoteMonitor"), `<small>${zygotes.length}</small>`)}
       <div class="row-list">${zygotes.length ? zygotes.map((item) => `<div class="list-row"><div class="row-symbol plain">${icon("adb")}</div><div class="row-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.abi)}</small></div><div class="row-trailing">${stateBadge(item.state)}<code>PID ${escapeHtml(item.pid)}</code></div></div>`).join("") : emptyState(t(state.statusReady ? "common.none" : "common.loading"), "adb")}</div>
@@ -209,7 +209,8 @@ function segmentButton(attribute, value, label, selected) {
   return `<button ${attribute}="${value}" aria-pressed="${selected}"><span class="segment-check">${icon("check")}</span><span class="segment-label">${escapeHtml(label)}</span>${ripple()}</button>`;
 }
 function renderModules() {
-  const native = state.moduleKind === "native";
+  const nativeDisabled = state.status.native_modules_disabled === true;
+  const native = !nativeDisabled && state.moduleKind === "native";
   let rows;
   if (!native) {
     rows = state.status.modules.map((module, index) => {
@@ -221,9 +222,9 @@ function renderModules() {
   } else {
     rows = nativeProcesses().map((group, index) => moduleRow({ title: processName(group.process), subtitle: [...new Set(group.records.map(({ module }) => module))].join(" \u00b7 "), symbol: "terminal", value: combinedNativeState(group.records), type: "process", index, trailing: `${stateBadge(processLifetime(group.records))}<code>PID ${escapeHtml(group.pid)}</code>` }));
   }
-  return `<div class="segmented module-tabs" aria-label="${escapeHtml(t("nav.modules"))}">
+  return `${nativeDisabled ? "" : `<div class="segmented module-tabs" aria-label="${escapeHtml(t("nav.modules"))}">
     ${segmentButton("data-module-kind", "zygisk", "Zygisk", !native)}${segmentButton("data-module-kind", "native", "Native", native)}
-    </div><section class="section">${sectionHeader(t(native ? "status.nativeInjections" : "status.modules"), native ? `<div class="segmented" aria-label="${escapeHtml(t("status.nativeSwitchView"))}">${segmentButton("data-native-view", "module", t("status.nativeByModule"), state.nativeView === "module")}${segmentButton("data-native-view", "process", t("status.nativeByProcess"), state.nativeView === "process")}</div>` : `<small>${state.status.modules.length}</small>`)}
+    </div>`}<section class="section">${sectionHeader(t(native ? "status.nativeInjections" : "status.modules"), native ? `<div class="segmented" aria-label="${escapeHtml(t("status.nativeSwitchView"))}">${segmentButton("data-native-view", "module", t("status.nativeByModule"), state.nativeView === "module")}${segmentButton("data-native-view", "process", t("status.nativeByProcess"), state.nativeView === "process")}</div>` : `<small>${state.status.modules.length}</small>`)}
     <div class="row-list module-list">${rows.length ? rows.join("") : emptyState(t(!native ? "status.noModules" : state.nativeView === "module" ? "status.noNativeModules" : "status.noNativeInjections"))}</div></section>`;
 }
 function switchRow(key, id, symbol, title, description) {
@@ -241,7 +242,8 @@ function renderSettings() {
     <section class="settings-group">${sectionHeader(t("settings.runtime"), '<span id="save-status" class="save-status" role="status"></span>')}
       <div class="setting-list">${switchRow("anonymous_memory", "setting-anonymous-memory", "memory-stick", t("settings.anonymousMemory"), t("settings.anonymousMemoryDesc"))}
       ${switchRow("yukilinker", "setting-yukilinker", "link", t("settings.yukilinker"), t("settings.yukilinkerDesc"))}
-      ${switchRow("crash_protection", "setting-crash-protection", "shield-check", t("settings.crashProtection"), t("settings.crashProtectionDesc"))}</div>
+      ${switchRow("crash_protection", "setting-crash-protection", "shield-check", t("settings.crashProtection"), t("settings.crashProtectionDesc"))}
+      ${switchRow("disable_native_modules", "setting-disable-native-modules", "layers", t("settings.disableNativeModules"), t("settings.disableNativeModulesDesc"))}</div>
     </section>
     <section class="settings-group"><h2>${escapeHtml(t("settings.fixedPolicy"))}</h2>
       <div class="setting-list">${switchRow("fixed_sepolicy", "setting-fixed-policy", "shield-check", t("settings.fixedPolicy"), t("settings.fixedPolicyDesc"))}

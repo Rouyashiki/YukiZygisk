@@ -211,6 +211,15 @@ struct yz_native_targets_cmd {
 	struct yz_native_target targets[YZ_NATIVE_TARGET_MAX];
 };
 
+struct yz_native_mode_cmd {
+	__u32 disabled;
+	__u32 latched;
+};
+
+#define YZ_IOCTL_SET_NATIVE_MODE                                               \
+	_IOC(_IOC_READ | _IOC_WRITE, YZ_IOCTL_MAGIC, 97, 0)
+#define YZ_IOCTL_GET_NATIVE_MODE _IOC(_IOC_READ, YZ_IOCTL_MAGIC, 98, 0)
+
 #define YZ_EARLY_NATIVE_MAGIC 0x59454e5a /* YENZ */
 /* v3 requires the native libc bootstrap v1 payload; packet v3 is unchanged. */
 #define YZ_EARLY_NATIVE_VERSION 3

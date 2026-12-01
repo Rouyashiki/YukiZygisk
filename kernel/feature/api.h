@@ -16,6 +16,7 @@
 struct cred;
 struct file;
 struct task_struct;
+struct yz_native_mode_cmd;
 struct yz_native_targets_cmd;
 struct yz_runtime_query_cmd;
 struct yz_runtime_record;
@@ -40,6 +41,8 @@ void yz_events_emit_policy_refresh(u32 owner, u32 uid);
 void yz_config_set_linker_offsets(u64 dlopen_off, u64 dlsym_off);
 void yz_config_set_compat_linker_offsets(u64 dlopen_off, u64 dlsym_off);
 void yz_config_set_first_stage_loader(bool enabled);
+int yz_config_set_native_mode(struct yz_native_mode_cmd *cmd);
+void yz_config_get_native_mode(struct yz_native_mode_cmd *cmd);
 int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd);
 int yz_load_policy_restore_native(pid_t tgid);
 void yz_load_policy_cleanup(void);

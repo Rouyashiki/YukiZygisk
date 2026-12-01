@@ -260,6 +260,15 @@ out:
 	yz_file_close(file, NULL);
 }
 
+void yz_early_native_disable(void)
+{
+	mutex_lock(&yz_early_native_lock);
+	yz_early_native_enabled = false;
+	yz_early_native_loaded = true;
+	yz_early_native_count = 0;
+	mutex_unlock(&yz_early_native_lock);
+}
+
 bool yz_early_native_match(const char *filename, char *label, size_t label_len,
 			   u8 *target_type)
 {
@@ -267,7 +276,7 @@ bool yz_early_native_match(const char *filename, char *label, size_t label_len,
 	bool matched = false;
 	u32 i;
 
-	if (!filename || !base)
+	if (yz_config_native_modules_disabled() || !filename || !base)
 		return false;
 
 	mutex_lock(&yz_early_native_lock);

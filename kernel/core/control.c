@@ -84,6 +84,31 @@ static int yz_ioctl_set_yukilinker(void __user *arg)
 	return 0;
 }
 
+static int yz_ioctl_set_native_mode(void __user *arg)
+{
+	struct yz_native_mode_cmd cmd;
+	int ret;
+
+	if (copy_from_user(&cmd, arg, sizeof(cmd)))
+		return -EFAULT;
+	ret = yz_config_set_native_mode(&cmd);
+	if (ret)
+		return ret;
+	if (copy_to_user(arg, &cmd, sizeof(cmd)))
+		return -EFAULT;
+	return 0;
+}
+
+static int yz_ioctl_get_native_mode(void __user *arg)
+{
+	struct yz_native_mode_cmd cmd = {0};
+
+	yz_config_get_native_mode(&cmd);
+	if (copy_to_user(arg, &cmd, sizeof(cmd)))
+		return -EFAULT;
+	return 0;
+}
+
 static int yz_ioctl_set_native_targets(void __user *arg)
 {
 	struct yz_native_targets_cmd *cmd;
@@ -616,6 +641,10 @@ static long yukizygisk_ioctl_dispatch(struct file *file,
 		return yz_ioctl_patch_text(uarg);
 	case YZ_IOCTL_PATCH_TEXT_V2:
 		return yz_ioctl_patch_text_v2(uarg);
+	case YZ_IOCTL_SET_NATIVE_MODE:
+		return yz_ioctl_set_native_mode(uarg);
+	case YZ_IOCTL_GET_NATIVE_MODE:
+		return yz_ioctl_get_native_mode(uarg);
 	case YZ_IOCTL_SET_NATIVE_TARGETS:
 		return yz_ioctl_set_native_targets(uarg);
 	case YZ_IOCTL_RESTORE_NATIVE_LOAD_POLICY:

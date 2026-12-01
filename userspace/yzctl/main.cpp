@@ -141,10 +141,13 @@ int status_command(int argc, char **argv) {
            "  Injected records: %zu\n"
            "  Zygotes: %zu\n"
            "  Zygisk modules: %zu\n"
-           "  Native modules: %zu\n",
+           "  Native modules: %s\n",
            status.abi.c_str(), status.root_impl.c_str(),
            status.safe_mode ? "active" : "inactive", status.injected,
-           status.zygotes, status.zygisk_modules, status.native_modules);
+           status.zygotes, status.zygisk_modules,
+           status.native_modules_disabled
+               ? "disabled"
+               : std::to_string(status.native_modules).c_str());
     std::string policy_error;
     if (status.policy_supported && status.policy.error) {
       policy_error = yukizygisk::fixed_policy::error_message(status.policy);
@@ -282,8 +285,11 @@ int config_command(int argc, char **argv) {
   }
   const std::vector<std::string> pairs(argv + 3, argv + argc);
   bool policy_changed = false;
-  for (size_t i = 0; i < pairs.size(); i += 2)
+  bool native_mode_changed = false;
+  for (size_t i = 0; i < pairs.size(); i += 2) {
     policy_changed |= pairs[i] == "fixed_sepolicy";
+    native_mode_changed |= pairs[i] == "disable_native_modules";
+  }
   yzctl::policy::PreparedRules rules;
   const auto prepare = [&](const json::Value &config) {
     return !policy_changed || rules.prepare(config);
@@ -306,6 +312,9 @@ int config_command(int argc, char **argv) {
   if (policy_changed)
     puts("YukiZygisk configuration saved. A soft reboot may load new grants. "
          "Fully reboot to switch modes or revoke old grants.");
+  else if (native_mode_changed)
+    puts("YukiZygisk configuration saved. Reboot to apply native module "
+         "changes.");
   return 0;
 }
 

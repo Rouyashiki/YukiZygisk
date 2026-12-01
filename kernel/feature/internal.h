@@ -70,6 +70,7 @@ void yz_fd_handoff_release(struct task_struct *task);
 
 const char *yz_basename(const char *path);
 void yz_copy_name(char *dst, size_t dst_len, const char *src);
+bool yz_config_native_modules_disabled(void);
 bool yz_config_match_native_target(const char *filename, char *label,
 				   size_t label_len, u8 *target_type);
 void yz_config_fill_linker_offsets(u64 dlopen, u64 dlsym, u64 dlopen32,
@@ -93,6 +94,7 @@ u32 yz_runtime_begin(u8 kind, u8 abi, u8 target_type, u32 flags,
 		     const char *process, const char *target);
 void yz_runtime_set_state(u32 pid, u32 generation, u8 state);
 u8 yz_runtime_abi(pid_t pid);
+void yz_early_native_disable(void);
 bool yz_early_native_match(const char *filename, char *label, size_t label_len,
 			   u8 *target_type);
 const char *yz_early_native_loader_path(bool compat);

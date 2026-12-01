@@ -715,18 +715,26 @@ bool query_status(Host &host, const StatusOptions &options,
     return false;
 
   const yz_config config = read_config(options.config_path);
+  yz_native_mode_cmd native_mode{};
+  const bool native_modules_disabled =
+      host.call(YZ_IOCTL_GET_NATIVE_MODE, &native_mode) == 0 &&
+      native_mode.latched != 0 && native_mode.disabled != 0;
   const std::vector<std::string> zygisk_modules =
       scan_zygisk_modules(options.modules_dir);
   const std::vector<NativeDefinition> native_definitions =
-      scan_native_modules(options.modules_dir);
+      native_modules_disabled ? std::vector<NativeDefinition>{}
+                              : scan_native_modules(options.modules_dir);
   const std::vector<NativeInjection> native_injections =
-      build_native_injections(runtime, native_definitions);
+      native_modules_disabled
+          ? std::vector<NativeInjection>{}
+          : build_native_injections(runtime, native_definitions);
   const std::vector<NativeModuleView> native_modules =
       build_native_module_views(native_definitions, native_injections);
 
   document->abi = snapshot_abi(runtime);
   document->root_impl = root_impl_name(root_status);
   document->safe_mode = runtime.safe_mode;
+  document->native_modules_disabled = native_modules_disabled;
   const auto late_load = yukizygisk::late_load::query(
       runtime.safe_mode, runtime.records.data(), runtime.records.size());
   document->late_load = late_load.active;
@@ -768,6 +776,8 @@ bool query_status(Host &host, const StatusOptions &options,
   output += ",\"count\":" + std::to_string(document->injected);
   output += ",\"safe_mode\":";
   output += runtime.safe_mode ? "true" : "false";
+  output += ",\"native_modules_disabled\":";
+  output += native_modules_disabled ? "true" : "false";
   output += ",\"late_load\":";
   output += document->late_load ? "true" : "false";
   output += ",\"late_load_pending\":";
@@ -883,17 +893,19 @@ bool query_status(Host &host, const StatusOptions &options,
                 "/data/adb/yukizygisk/diagnostics/current"));
   json::Value native_exits = json::Value::array();
   json::Value journals = json::Value::array();
-  for (const uint8_t abi : {uint8_t{1}, uint8_t{2}}) {
-    const auto evidence = yukizygisk::crash::read_native_exit_document(
-        "/data/adb/yukizygisk/diagnostics/current", abi);
-    for (const auto &item : evidence.exits.a)
-      native_exits.push_back(item);
-    if (evidence.journal_valid) {
-      auto journal =
-          yukizygisk::crash::native_exit_journal_json(evidence.journal);
-      journal["abi_id"] = json::Value(static_cast<double>(abi));
-      journal["abi"] = abi_name(abi);
-      journals.push_back(journal);
+  if (!native_modules_disabled) {
+    for (const uint8_t abi : {uint8_t{1}, uint8_t{2}}) {
+      const auto evidence = yukizygisk::crash::read_native_exit_document(
+          "/data/adb/yukizygisk/diagnostics/current", abi);
+      for (const auto &item : evidence.exits.a)
+        native_exits.push_back(item);
+      if (evidence.journal_valid) {
+        auto journal =
+            yukizygisk::crash::native_exit_journal_json(evidence.journal);
+        journal["abi_id"] = json::Value(static_cast<double>(abi));
+        journal["abi"] = abi_name(abi);
+        journals.push_back(journal);
+      }
     }
   }
   output += ",\"native_exit_evidence\":" + json::dump(native_exits);

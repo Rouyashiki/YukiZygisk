@@ -1293,6 +1293,22 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
     pending.rename(activation / 'active')
     cli_run('config', 'set', 'anonymous_memory', 'false', control='available')
     assert not json.loads(reload_trace.read_text())['anonymous_memory']
+    saved_native = cli_run('config', 'set', 'disable_native_modules', 'true', control='available')
+    assert 'Reboot to apply' in saved_native.stdout and not reload_trace.exists()
+    assert json.loads(cli_run('config', 'get').stdout)['disable_native_modules'] is True
+    mixed_native = cli_run('config', 'set', 'disable_native_modules', 'false',
+                           'denylist_mode', '1', control='available')
+    assert 'reload signalled' in mixed_native.stdout and 'Reboot to apply' in mixed_native.stdout
+    assert json.loads(reload_trace.read_text())['denylist_mode'] == 1
+    assert json.loads(cli_run('config', 'get').stdout)['disable_native_modules'] is False
+    native_mod_dir = build / 'test-modules'
+    (native_mod_dir / 'zn_probe').mkdir(parents=True)
+    (native_mod_dir / 'zn_probe' / 'zn_modules.txt').write_text('name=logd lib.so\n')
+    status_disabled = json.loads(cli_run(
+        'status', '--json', '--modules-dir', str(native_mod_dir), '--config', str(config),
+        control='status-native-disabled').stdout)
+    assert status_disabled['native_modules_disabled'] is True
+    assert status_disabled['native_modules'] == [] and status_disabled['native_injections'] == []
     cli_run('config', 'set', 'anonymous_memory', 'false', code=1)
     cli_run('status', '--json', code=1)
     print('PASS: pending CLI/config persistence, live-daemon reload, recovery guard and reload errors')

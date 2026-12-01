@@ -29,6 +29,7 @@ struct StatusDocument {
   std::string abi;
   std::string root_impl;
   bool safe_mode = false;
+  bool native_modules_disabled = false;
   bool late_load = false;
   bool late_load_pending = false;
   std::string late_load_error;

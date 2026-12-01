@@ -4,9 +4,16 @@ import { configSavePhase, policyModeText, statusPresentation } from '../../webui
 
 for (const pending of [false, true]) {
   for (const changes of [{ fixed_sepolicy: true }, { fixed_sepolicy: false },
-    { fixed_sepolicy: true, denylist_mode: 1 }]) {
+    { fixed_sepolicy: true, denylist_mode: 1 },
+    { fixed_sepolicy: true, disable_native_modules: true }]) {
     const phase = configSavePhase(changes, pending);
     assert.equal(phase, 'savedPolicy');
+    for (const strings of Object.values(translations)) assert.ok(strings[`settings.${phase}`]);
+  }
+  for (const changes of [{ disable_native_modules: true }, { disable_native_modules: false },
+    { disable_native_modules: true, denylist_mode: 1 }]) {
+    const phase = configSavePhase(changes, pending);
+    assert.equal(phase, 'savedReboot');
     for (const strings of Object.values(translations)) assert.ok(strings[`settings.${phase}`]);
   }
   assert.equal(configSavePhase({ denylist_mode: 1 }, pending), pending ? 'savedPending' : 'saved');
@@ -54,9 +61,10 @@ for (const [stdout, stderr] of [['', 'legacy status error'], ['legacy status err
 }
 reply = [0, 'invalid JSON', ''];
 assert.match((await api.getStatus()).error, /invalid status JSON/);
-reply = [0, JSON.stringify({ kernel_alive: true, policy: { reboot_required: false } }), ''];
+reply = [0, JSON.stringify({ kernel_alive: true, native_modules_disabled: true, policy: { reboot_required: false } }), ''];
 status = await api.getStatus();
 assert.equal(status.available, true);
+assert.equal(status.native_modules_disabled, true);
 assert.equal(status.policy.reboot_required, false);
 
 for (const [locale, strings] of Object.entries(translations)) {

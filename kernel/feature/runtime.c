@@ -443,6 +443,8 @@ bool yz_runtime_is_native(pid_t pid, u64 start_boottime)
 	unsigned long irqflags;
 	bool found = false;
 
+	if (yz_config_native_modules_disabled())
+		return false;
 	spin_lock_irqsave(&yz_runtime_lock, irqflags);
 	hash_for_each_possible(yz_runtime_pids, slot, pid_node, pid)
 	{
@@ -484,6 +486,9 @@ int yz_runtime_report(const struct yz_runtime_report_cmd *report)
 	    (!report->module_id[0] && report->module_state &&
 	     report->module_state != YZ_RUNTIME_STATE_INJECTED))
 		return -EINVAL;
+	if (report->kind == YZ_RUNTIME_KIND_NATIVE &&
+	    yz_config_native_modules_disabled())
+		return -EPERM;
 	state = report->module_state ? report->module_state
 				     : YZ_RUNTIME_STATE_INJECTED;
 	yz_copy_name(module_id, sizeof(module_id), report->module_id);

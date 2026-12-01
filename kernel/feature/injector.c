@@ -425,6 +425,8 @@ static void yz_inject_tw_func(struct callback_head *cb)
 	if (current->flags & PF_EXITING || current->mm != tw->mm ||
 	    !yz_auth_injection_ticket_alive(&tw->ticket))
 		goto out;
+	if (native && yz_config_native_modules_disabled())
+		goto out;
 
 	if (!native && yz_tango_is_process()) {
 		pr_info("yukizygisk: Tango host exec pid=%d; waiting for guest "
@@ -953,7 +955,11 @@ void yz_tango_finish(u32 generation, int fd, int core_fd, bool redirected)
 void yz_injector_schedule(bool native, u8 target_type, bool early_native,
 			  bool compat, const char *label)
 {
-	struct yz_inject_tw *tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
+	struct yz_inject_tw *tw;
+
+	if (native && yz_config_native_modules_disabled())
+		return;
+	tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
 
 	if (tw) {
 		if (!yz_auth_injection_ticket(native && early_native, compat,

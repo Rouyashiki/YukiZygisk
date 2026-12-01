@@ -108,16 +108,20 @@ static void __nocfi yz_exec_bprm_committed_creds_impl(yz_bprm_arg_t *bprm)
 #endif
 
 	by_path = yz_exec_is_app_process_path(filename);
-	live_native =
-	    !by_path && yz_config_match_native_target(filename, native_label,
-						      sizeof(native_label),
-						      &native_target_type);
-	by_native = live_native && yz_exec_is_init_child();
-	if (!by_path && !by_native &&
-	    yz_early_native_match(filename, native_label, sizeof(native_label),
-				  &native_target_type)) {
-		by_native = true;
-		early_native = true;
+	by_native = false;
+	if (!yz_config_native_modules_disabled()) {
+		live_native = !by_path &&
+			      yz_config_match_native_target(
+				  filename, native_label, sizeof(native_label),
+				  &native_target_type);
+		by_native = live_native && yz_exec_is_init_child();
+		if (!by_path && !by_native &&
+		    yz_early_native_match(filename, native_label,
+					  sizeof(native_label),
+					  &native_target_type)) {
+			by_native = true;
+			early_native = true;
+		}
 	}
 	if (unlikely(by_sid || by_path || by_native)) {
 		if (by_native)

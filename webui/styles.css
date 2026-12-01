@@ -105,7 +105,7 @@ md-ripple { position: absolute; inset: 0; border-radius: inherit; pointer-events
 .runtime-copy p { margin-top: 4px; color: inherit; font-size: 13px; overflow-wrap: anywhere; }
 .status-time { display: block; margin-top: 7px; color: inherit; opacity: .8; font-size: 12px; }
 .runtime-overview > md-icon-button { background: var(--md-sys-color-surface-container-lowest); --md-icon-button-icon-color: var(--md-sys-color-primary); }
-.metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .metric {
   display: flex;
   justify-content: center;

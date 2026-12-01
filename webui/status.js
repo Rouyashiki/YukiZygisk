@@ -7,6 +7,7 @@
 
 export function configSavePhase(changes, lateLoadPending) {
   if ("fixed_sepolicy" in changes) return "savedPolicy";
+  if ("disable_native_modules" in changes) return "savedReboot";
   return lateLoadPending ? "savedPending" : "saved";
 }
 

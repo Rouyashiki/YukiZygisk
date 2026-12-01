@@ -17,6 +17,7 @@ export const PATHS = {
 export const DEFAULT_CONFIG = {
   yukilinker: true,
   anonymous_memory: true,
+  disable_native_modules: false,
   fixed_sepolicy: false,
   denylist_mode: 0,
   dmesg_log: false,
@@ -34,6 +35,7 @@ export const DEFAULT_STATUS = {
   root_policy_cache_ready: false,
   count: 0,
   safe_mode: false,
+  native_modules_disabled: false,
   late_load: false,
   late_load_pending: false,
   zygote_crashes: 0,
@@ -83,6 +85,7 @@ function normalizeConfig(value = {}) {
   return {
     yukilinker: value.yukilinker !== false,
     anonymous_memory: value.anonymous_memory !== false,
+    disable_native_modules: value.disable_native_modules === true,
     fixed_sepolicy: value.fixed_sepolicy === true,
     denylist_mode: [0, 1, 2].includes(mode) ? mode : 0,
     dmesg_log: value.dmesg_log === true,
@@ -96,6 +99,7 @@ function normalizeStatus(value = {}) {
     ...clone(DEFAULT_STATUS),
     ...value,
     available: value.kernel_alive === true,
+    native_modules_disabled: value.native_modules_disabled === true,
     late_load: value.late_load === true,
     late_load_pending: value.late_load === true && value.late_load_pending === true,
   };
@@ -141,6 +145,7 @@ const mockState = {
   config: {
     yukilinker: true,
     anonymous_memory: true,
+    disable_native_modules: false,
     denylist_mode: 1,
     dmesg_log: false,
     crash_protection: true,

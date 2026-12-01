@@ -641,6 +641,7 @@ static bool yz_auth_is_owner(const struct yz_auth_session *s, bool check_mm)
 static bool yz_auth_query_request(unsigned int request)
 {
 	return request == YZ_IOCTL_GET_FIXED_POLICY ||
+	       request == YZ_IOCTL_GET_NATIVE_MODE ||
 	       request == YZ_IOCTL_GET_SAFEMODE ||
 	       request == YZ_IOCTL_GET_ROOT_STATUS ||
 	       request == YZ_IOCTL_GET_RUNTIME ||
@@ -677,6 +678,7 @@ int yz_auth_begin(struct yz_auth_session *s, unsigned int request,
 		goto fail;
 	switch (request) {
 	case YZ_IOCTL_SET_DLOPEN:
+	case YZ_IOCTL_SET_NATIVE_MODE:
 	case YZ_IOCTL_SET_NATIVE_TARGETS:
 	case YZ_IOCTL_SET_YUKILINKER:
 	case YZ_IOCTL_SET_POLICY_CACHE:

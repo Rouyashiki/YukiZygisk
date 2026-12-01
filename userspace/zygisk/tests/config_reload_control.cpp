@@ -156,6 +156,17 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...) {
   }
   if (request == YZ_IOCTL_GET_RUNTIME)
     return 0;
+  if (request == YZ_IOCTL_GET_NATIVE_MODE) {
+    if (std::strcmp(mode, "status-legacy") == 0) {
+      errno = ENOTTY;
+      return -1;
+    }
+    auto *native_mode = static_cast<yz_native_mode_cmd *>(argument);
+    native_mode->disabled =
+        std::strcmp(mode, "status-native-disabled") == 0 ? 1 : 0;
+    native_mode->latched = 1;
+    return 0;
+  }
   if (request == YZ_IOCTL_GET_FIXED_POLICY) {
     if (std::strcmp(mode, "status-legacy") == 0) {
       errno = ENOTTY;

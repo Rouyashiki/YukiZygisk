@@ -41,6 +41,10 @@ void yz_config_set_compat_linker_offsets(u64 dlopen_off, u64 dlsym_off)
 
 static bool yz_yukilinker_enabled;
 
+static DEFINE_MUTEX(yz_native_mode_lock);
+static bool yz_native_mode_latched;
+static bool yz_native_disabled;
+
 static DEFINE_MUTEX(yz_native_targets_lock);
 static struct yz_native_target yz_native_targets[YZ_NATIVE_TARGET_MAX];
 static u32 yz_native_target_count;
@@ -49,6 +53,47 @@ void yz_config_set_first_stage_loader(bool enabled)
 {
 	yz_yukilinker_enabled = enabled;
 	pr_info("yukizygisk: config: yukilinker first-stage = %d\n", enabled);
+}
+
+bool yz_config_native_modules_disabled(void)
+{
+	return READ_ONCE(yz_native_disabled);
+}
+
+int yz_config_set_native_mode(struct yz_native_mode_cmd *cmd)
+{
+	if (!cmd || cmd->disabled > 1)
+		return -EINVAL;
+
+	mutex_lock(&yz_native_mode_lock);
+	if (!yz_native_mode_latched) {
+		WRITE_ONCE(yz_native_disabled, cmd->disabled != 0);
+		yz_native_mode_latched = true;
+		if (yz_native_disabled) {
+			mutex_lock(&yz_native_targets_lock);
+			yz_native_target_count = 0;
+			mutex_unlock(&yz_native_targets_lock);
+			yz_early_native_disable();
+		}
+		pr_info("yukizygisk: config: native modules latched "
+			"disabled=%d\n",
+			yz_native_disabled);
+	}
+	cmd->disabled = yz_native_disabled ? 1 : 0;
+	cmd->latched = 1;
+	mutex_unlock(&yz_native_mode_lock);
+	return 0;
+}
+
+void yz_config_get_native_mode(struct yz_native_mode_cmd *cmd)
+{
+	if (!cmd)
+		return;
+
+	mutex_lock(&yz_native_mode_lock);
+	cmd->disabled = yz_native_disabled ? 1 : 0;
+	cmd->latched = yz_native_mode_latched ? 1 : 0;
+	mutex_unlock(&yz_native_mode_lock);
 }
 
 int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd)
@@ -61,6 +106,15 @@ int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd)
 	n = cmd->count;
 	if (n > YZ_NATIVE_TARGET_MAX)
 		n = YZ_NATIVE_TARGET_MAX;
+
+	mutex_lock(&yz_native_mode_lock);
+	if (yz_native_disabled) {
+		mutex_lock(&yz_native_targets_lock);
+		yz_native_target_count = 0;
+		mutex_unlock(&yz_native_targets_lock);
+		mutex_unlock(&yz_native_mode_lock);
+		return n ? -EPERM : 0;
+	}
 
 	mutex_lock(&yz_native_targets_lock);
 	yz_native_target_count = 0;
@@ -79,6 +133,7 @@ int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd)
 		yz_native_target_count++;
 	}
 	mutex_unlock(&yz_native_targets_lock);
+	mutex_unlock(&yz_native_mode_lock);
 
 	pr_info("yukizygisk: config: native target count=%u\n",
 		yz_native_target_count);
@@ -115,7 +170,7 @@ bool yz_config_match_native_target(const char *filename, char *label,
 
 	if (target_type)
 		*target_type = 0;
-	if (!filename || !base)
+	if (yz_config_native_modules_disabled() || !filename || !base)
 		return false;
 
 	mutex_lock(&yz_native_targets_lock);
