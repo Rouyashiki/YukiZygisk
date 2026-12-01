@@ -278,6 +278,7 @@ static void __exit yukizygisk_exit(void)
 	mutex_unlock(&yz_lifecycle_lock);
 	/* Module and SRCU references drop before callback epilogues return. */
 	synchronize_rcu_tasks();
+	yz_module_sysfs_exit();
 }
 
 #ifdef YZ_NEEDS_OWN_STACKPROTECTOR
