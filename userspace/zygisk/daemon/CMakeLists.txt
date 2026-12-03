@@ -21,6 +21,7 @@ set(ZYGISKD_SOURCES
   catalog.cpp
   crash_monitor.cpp
   exit_history.cpp
+  mount_ns.cpp
   root_policy.cpp
   zygiskd.cpp)
 if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")

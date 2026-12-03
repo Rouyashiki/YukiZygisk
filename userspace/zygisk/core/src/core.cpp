@@ -115,6 +115,7 @@ int g_loading_id = -1;       // zygiskd index of the module being loaded
 int zd_module_dir(int id);
 int zd_connect_companion(int id);
 std::atomic<uint64_t> g_process_flags{0};
+std::atomic<pid_t> g_clean_webview_zygote_pid{0};
 int g_manager_uid = -1; // manager identified before dropping privileges
 bool g_module_policy_armed = false;
 uint32_t g_monitor_zygote_pid = 0;
@@ -576,6 +577,7 @@ enum class ZdRequest : uint8_t {
   GetModuleInfo = 25,
   ReportZygoteModule = 26,
   GetModuleLoadState = 27,
+  InstallCleanMountNs = 37,
 };
 
 bool read_all(int fd, void *buf, size_t n) {
@@ -1443,11 +1445,16 @@ uint32_t zygisk_snapshot_process_flags(int uid) {
   uint32_t flags = 0;
   if (!zd_get_flags(uid, &flags)) {
     g_process_flags.store(0, std::memory_order_release);
+    g_clean_webview_zygote_pid.store(0, std::memory_order_release);
     return 0;
   }
   const uint64_t owner = static_cast<uint32_t>(getpid());
-  g_process_flags.store((owner << 32) | (flags & ~zygiskd::kProcessIsManager),
-                        std::memory_order_release);
+  g_process_flags.store(
+      (owner << 32) | (flags & ~zygiskd::kInternalProcessFlagsMask),
+      std::memory_order_release);
+  g_clean_webview_zygote_pid.store(
+      (flags & zygiskd::kCleanWebviewZygote) ? getpid() : 0,
+      std::memory_order_release);
   return flags;
 }
 
@@ -1466,6 +1473,55 @@ int zygisk_inject_decision(int uid) {
   LOGI("inject_decision: uid=%d flags=0x%x mode=%d -> decision=%d", uid, flags,
        g_yz_config.denylist_mode, dec);
   return dec;
+}
+
+bool zygisk_modules_force_denylist_unmount() {
+  constexpr uint32_t kBit = 1u << static_cast<int>(zygisk::FORCE_DENYLIST_UNMOUNT);
+  for (const auto &m : g_modules) {
+    if ((m.option & kBit) != 0)
+      return true;
+  }
+  return false;
+}
+
+bool zygisk_should_clean_webview_zygote(int uid, bool is_child_zygote) {
+  constexpr int kAidWebviewZygote = 1053;
+  return is_child_zygote && uid == kAidWebviewZygote &&
+         g_clean_webview_zygote_pid.load(std::memory_order_acquire) == getpid();
+}
+
+bool zygisk_enter_clean_mount_ns() {
+  if (g_monitor_zygote_generation == 0)
+    return false;
+  int s = connect_zygiskd();
+  if (s < 0) {
+    LOGE("clean-mnt-ns: cannot request daemon switch: %s", strerror(errno));
+    return false;
+  }
+  volatile int32_t kernel_status = -EAGAIN;
+  const uint8_t req = static_cast<uint8_t>(ZdRequest::InstallCleanMountNs);
+  zygiskd::InstallCleanMountNsRequest payload{};
+  payload.generation = g_monitor_zygote_generation;
+  payload.reserved = 0;
+  payload.user_status_ptr =
+      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&kernel_status));
+  uint8_t ack = 0;
+  const bool ok = write_all(s, &req, sizeof(req)) &&
+                  write_all(s, &payload, sizeof(payload)) &&
+                  read_all(s, &ack, sizeof(ack));
+  close(s);
+
+  const int32_t status = kernel_status;
+  if (!ok || ack == 0 || status != 0) {
+    if (ok && ack != 0 && status != 0)
+      LOGE("clean-mnt-ns: kernel switch failed: %s (%d)",
+           strerror(status < 0 ? -status : status), status);
+    return false;
+  }
+
+  LOGI("clean-mnt-ns: switched to clean mount namespace (gen=%u)",
+       g_monitor_zygote_generation);
+  return true;
 }
 
 void zygisk_revert_mounts() { yz_revert_self_mounts(); }

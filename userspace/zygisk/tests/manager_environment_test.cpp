@@ -83,6 +83,10 @@ namespace zygisk {
 struct AppSpecializeArgs {
   int uid;
 };
+enum Option : int {
+  FORCE_DENYLIST_UNMOUNT = 0,
+  DLCLOSE_MODULE_LIBRARY = 1,
+};
 constexpr uint32_t PROCESS_ON_DENYLIST = 2;
 } // namespace zygisk
 namespace yukizygisk::plt_lifecycle {
@@ -104,6 +108,7 @@ struct ModuleAbi {
 };
 struct Module {
   ModuleAbi *abi;
+  uint32_t option = 0;
 };
 struct ModuleCallbackScope {
   explicit ModuleCallbackScope(Module &) {}
@@ -120,7 +125,10 @@ static std::vector<Module> g_modules; // No installed Zygisk modules.
 static std::atomic<int> g_plt_callback_tid{0};
 static Module *g_cur = nullptr;
 static std::atomic<uint64_t> g_process_flags{0};
+static std::atomic<pid_t> g_clean_webview_zygote_pid{0};
 static int g_manager_uid = -1;
+static constexpr uint32_t kAidWebviewZygote = 1053;
+static uint32_t g_root_owner = YZ_ROOT_OWNER_UAPI_KERNELSU;
 static yz_config g_yz_config{};
 static uid_t specialized_uid = 0;
 static uid_t fixture_getuid() { return specialized_uid; }
@@ -211,6 +219,33 @@ int main() {
       yzpolicy::g.owner = owner;
       specialize(10420, 10420, false);
     }
+
+    // Host-aware webview_zygote clean mount flag & API bit masking.
+    g_yz_config.denylist_mode = 0;
+    g_root_owner = YZ_ROOT_OWNER_UAPI_KERNELSU;
+    assert((query_flags(kAidWebviewZygote) & zygiskd::kCleanWebviewZygote) ==
+           0);
+    assert(zygisk_inject_decision(kAidWebviewZygote) == 0);
+    assert(!zygisk_should_clean_webview_zygote(kAidWebviewZygote, true));
+
+    g_root_owner = YZ_ROOT_OWNER_UAPI_KERNELPATCH;
+    assert((query_flags(kAidWebviewZygote) & zygiskd::kCleanWebviewZygote) !=
+           0);
+    assert(zygisk_inject_decision(kAidWebviewZygote) == 0);
+    assert(api_get_flags(nullptr) == 0); // Internal bit never leaks to modules.
+    assert(zygisk_should_clean_webview_zygote(kAidWebviewZygote, true));
+    assert(!zygisk_should_clean_webview_zygote(kAidWebviewZygote, false));
+    assert(!zygisk_should_clean_webview_zygote(10420, true));
+    g_root_owner = YZ_ROOT_OWNER_UAPI_KERNELSU;
+
+    // FORCE_DENYLIST_UNMOUNT module option wiring.
+    g_modules.clear();
+    assert(!zygisk_modules_force_denylist_unmount());
+    g_modules.push_back(Module{nullptr, 1u << zygisk::DLCLOSE_MODULE_LIBRARY});
+    assert(!zygisk_modules_force_denylist_unmount());
+    g_modules.push_back(Module{nullptr, 1u << zygisk::FORCE_DENYLIST_UNMOUNT});
+    assert(zygisk_modules_force_denylist_unmount());
+    g_modules.clear();
   }
   puts("PASS: manager discovery, specialize environment isolation and API "
        "flags");

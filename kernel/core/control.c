@@ -344,6 +344,48 @@ static int yz_ioctl_umount_pid(void __user *arg)
 	return yz_host_umount_pid((pid_t)cmd.pid);
 }
 
+static int yz_ioctl_set_clean_mnt_ns(void __user *arg)
+{
+	struct yz_clean_mnt_ns_cmd cmd;
+	struct fd f;
+	u8 abi;
+	int ret;
+
+	if (copy_from_user(&cmd, arg, sizeof(cmd)))
+		return -EFAULT;
+	abi = yz_auth_current_abi();
+	if (!abi)
+		return -EPERM;
+	if (cmd.fd == -1)
+		return yz_host_set_clean_mnt_ns(abi, cmd.generation, NULL);
+	if (cmd.fd < 0 || cmd.generation == 0)
+		return -EINVAL;
+
+	f = fdget(cmd.fd);
+	if (!fd_file(f))
+		return -EBADF;
+	ret = yz_host_set_clean_mnt_ns(abi, cmd.generation, fd_file(f));
+	fdput(f);
+	return ret;
+}
+
+static int yz_ioctl_install_clean_mnt_ns(void __user *arg)
+{
+	struct yz_install_clean_mnt_ns_cmd cmd;
+	u8 abi;
+
+	if (copy_from_user(&cmd, arg, sizeof(cmd)))
+		return -EFAULT;
+	abi = yz_auth_current_abi();
+	if (!abi)
+		return -EPERM;
+	if (cmd.pid == 0 || cmd.generation == 0 || cmd.user_status_ptr == 0)
+		return -EINVAL;
+	return yz_host_install_clean_mnt_ns(abi, (pid_t)cmd.pid,
+					    cmd.generation,
+					    cmd.user_status_ptr);
+}
+
 struct yz_unmap_tw {
 	struct callback_head cb;
 	struct yz_auth_ticket ticket;
@@ -633,6 +675,10 @@ static long yukizygisk_ioctl_dispatch(struct file *file,
 		return yz_ioctl_set_yukilinker(uarg);
 	case YZ_IOCTL_UMOUNT_PID:
 		return yz_ioctl_umount_pid(uarg);
+	case YZ_IOCTL_SET_CLEAN_MNT_NS:
+		return yz_ioctl_set_clean_mnt_ns(uarg);
+	case YZ_IOCTL_INSTALL_CLEAN_MNT_NS:
+		return yz_ioctl_install_clean_mnt_ns(uarg);
 	case YZ_IOCTL_UNMAP_PID:
 		return yz_ioctl_unmap_pid(uarg);
 	case YZ_IOCTL_UNMAP_SELF:

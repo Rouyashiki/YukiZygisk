@@ -32,6 +32,7 @@ void yz_auth_end(void);
 /* Capture while begin holds the lock; queued work must begin the ticket
  * again in process context before applying its mutation. */
 int yz_auth_current_ticket(struct yz_auth_ticket *ticket);
+u8 yz_auth_current_abi(void);
 bool yz_auth_ticket_begin(const struct yz_auth_ticket *ticket);
 int yz_auth_query_ticket(struct yz_auth_ticket *ticket);
 bool yz_auth_query_ticket_begin(const struct yz_auth_ticket *ticket);

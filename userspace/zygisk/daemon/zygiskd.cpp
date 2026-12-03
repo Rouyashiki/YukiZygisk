@@ -10,6 +10,7 @@
 #include "zygiskd.hpp"
 #include "catalog.hpp"
 #include "exit_history.hpp"
+#include "mount_ns.hpp"
 #include "userspace/zygisk/endpoint.hpp"
 #if defined(YUKIZYGISK_RUNTIME_LOG)
 #include "log.hpp"
@@ -1594,10 +1595,22 @@ bool send_native_companion_connection(int client, uint32_t idx,
 
 yz_config g_yz_config = yukizygisk::config::defaults;
 
+constexpr uint32_t kAidWebviewZygote = 1053;
+uint32_t g_root_owner = YZ_ROOT_OWNER_UAPI_NONE;
+
+struct CleanMountNsEntry {
+  uint32_t generation = 0;
+  bool ready = false;
+};
+
+std::vector<CleanMountNsEntry> g_clean_ns_entries;
+
 uint32_t query_flags(uint32_t uid) {
   uint32_t flags = yzpolicy::uid_is_manager(uid) ? zygiskd::kProcessIsManager : 0;
   if (g_yz_config.denylist_mode != 0 && yzhost::uid_should_umount(uid))
     flags |= 1u << 1;
+  if (g_root_owner != YZ_ROOT_OWNER_UAPI_KERNELSU && uid == kAidWebviewZygote)
+    flags |= zygiskd::kCleanWebviewZygote;
   return flags;
 }
 
@@ -1725,6 +1738,117 @@ uint32_t runtime_generation(pid_t pid, uint8_t kind) {
     generation = std::max(generation, record.generation);
   }
   return generation;
+}
+
+pid_t find_zygote_pid_and_prune_clean_ns(uint32_t generation) {
+  if (generation == 0)
+    return -1;
+  const RuntimeSnapshot snapshot = query_runtime_snapshot();
+  g_clean_ns_entries.erase(
+      std::remove_if(g_clean_ns_entries.begin(), g_clean_ns_entries.end(),
+                     [&snapshot](const CleanMountNsEntry &entry) {
+                       const bool alive = std::any_of(
+                           snapshot.records.begin(), snapshot.records.end(),
+                           [&entry](const auto &record) {
+                             return record.kind == YZ_RUNTIME_KIND_ZYGOTE &&
+                                    record.abi == kRuntimeAbi &&
+                                    record.module_id[0] == '\0' &&
+                                    record.generation == entry.generation &&
+                                    (record.state ==
+                                         YZ_RUNTIME_STATE_REDIRECTED ||
+                                     record.state == YZ_RUNTIME_STATE_INJECTED);
+                           });
+                       if (!alive && entry.ready) {
+                         yz_clean_mnt_ns_cmd cmd{};
+                         cmd.generation = entry.generation;
+                         cmd.fd = -1;
+                         (void)yzhost::ctl(YZ_IOCTL_SET_CLEAN_MNT_NS, &cmd);
+                       }
+                       return !alive;
+                     }),
+      g_clean_ns_entries.end());
+
+  for (const auto &record : snapshot.records) {
+    if (record.kind == YZ_RUNTIME_KIND_ZYGOTE && record.abi == kRuntimeAbi &&
+        record.module_id[0] == '\0' && record.generation == generation &&
+        record.pid > 0 && record.pid <= static_cast<uint32_t>(INT32_MAX) &&
+        (record.state == YZ_RUNTIME_STATE_REDIRECTED ||
+         record.state == YZ_RUNTIME_STATE_INJECTED)) {
+      return static_cast<pid_t>(record.pid);
+    }
+  }
+  return -1;
+}
+
+void drop_clean_ns_entry_local(uint32_t generation) {
+  g_clean_ns_entries.erase(
+      std::remove_if(g_clean_ns_entries.begin(), g_clean_ns_entries.end(),
+                     [generation](const CleanMountNsEntry &entry) {
+                       return entry.generation == generation;
+                     }),
+      g_clean_ns_entries.end());
+}
+
+bool ensure_clean_mount_ns(uint32_t generation) {
+  if (generation == 0)
+    return false;
+  for (const auto &entry : g_clean_ns_entries) {
+    if (entry.generation == generation)
+      return entry.ready;
+  }
+
+  const pid_t zygote_pid = find_zygote_pid_and_prune_clean_ns(generation);
+  if (zygote_pid <= 0) {
+    DLOGE("clean mnt_ns: no active zygote for gen=%u", generation);
+    return false;
+  }
+
+  const int ns_fd = yukizygisk::mount_ns::build_clean_mount_ns_fd(zygote_pid);
+  if (ns_fd < 0) {
+    DLOGE("clean mnt_ns: build failed for zygote pid=%d gen=%u: %s",
+          static_cast<int>(zygote_pid), generation, strerror(errno));
+    g_clean_ns_entries.push_back({generation, false});
+    return false;
+  }
+
+  yz_clean_mnt_ns_cmd cmd{};
+  cmd.generation = generation;
+  cmd.fd = ns_fd;
+  const int ret = yzhost::ctl(YZ_IOCTL_SET_CLEAN_MNT_NS, &cmd);
+  const int saved_errno = errno;
+  close(ns_fd);
+  if (ret != 0) {
+    DLOGE("clean mnt_ns: kernel register failed gen=%u: %s", generation,
+          strerror(saved_errno));
+    g_clean_ns_entries.push_back({generation, false});
+    return false;
+  }
+
+  g_clean_ns_entries.push_back({generation, true});
+  DLOGI("clean mnt_ns: cached for zygote pid=%d gen=%u",
+        static_cast<int>(zygote_pid), generation);
+  return true;
+}
+
+void clear_clean_mount_ns(uint32_t generation) {
+  if (generation == 0)
+    return;
+  bool was_ready = false;
+  for (const auto &entry : g_clean_ns_entries) {
+    if (entry.generation == generation && entry.ready) {
+      was_ready = true;
+      break;
+    }
+  }
+  drop_clean_ns_entry_local(generation);
+  if (!was_ready)
+    return;
+
+  yz_clean_mnt_ns_cmd cmd{};
+  cmd.generation = generation;
+  cmd.fd = -1;
+  (void)yzhost::ctl(YZ_IOCTL_SET_CLEAN_MNT_NS, &cmd);
+  DLOGI("clean mnt_ns: cleared on zygote exit gen=%u", generation);
 }
 
 bool native_companion_peer_allowed(int client, uint32_t index) {
@@ -2332,6 +2456,31 @@ void handle_client(int client) {
     write_exact(client, &ok, sizeof(ok));
     break;
   }
+  case zygiskd::Request::InstallCleanMountNs: {
+    zygiskd::InstallCleanMountNsRequest req{};
+    uint8_t ok = 0;
+    if (read_client(&req, sizeof(req)) && req.reserved == 0 &&
+        req.generation != 0 && req.user_status_ptr != 0) {
+      struct ucred cr{};
+      socklen_t crlen = sizeof(cr);
+      if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cr, &crlen) == 0 &&
+          cr.pid > 0 && cr.uid == 0 && ensure_clean_mount_ns(req.generation)) {
+        yz_install_clean_mnt_ns_cmd cmd{};
+        cmd.pid = static_cast<uint32_t>(cr.pid);
+        cmd.generation = req.generation;
+        cmd.user_status_ptr = req.user_status_ptr;
+        int ret = yzhost::ctl(YZ_IOCTL_INSTALL_CLEAN_MNT_NS, &cmd);
+        if (ret != 0 && errno == ENOENT) {
+          drop_clean_ns_entry_local(req.generation);
+          if (ensure_clean_mount_ns(req.generation))
+            ret = yzhost::ctl(YZ_IOCTL_INSTALL_CLEAN_MNT_NS, &cmd);
+        }
+        ok = ret == 0 ? 1 : 0;
+      }
+    }
+    write_exact(client, &ok, sizeof(ok));
+    break;
+  }
   case zygiskd::Request::PatchText: {
     uint64_t addr = 0;
     uint32_t len = 0;
@@ -2667,6 +2816,8 @@ bool nl_receive_one(int fd) {
         if (nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(yz_zygote_exit_event))) {
           yz_zygote_exit_event event{};
           memcpy(&event, ev, sizeof(event));
+          if (event.abi == kRuntimeAbi)
+            clear_clean_mount_ns(event.generation);
           g_crash_monitor.on_exit(event);
         }
       } else if (ev->type == YZ_EV_VIOLA_RECOVERY) {
@@ -2939,6 +3090,7 @@ int run_daemon() {
     notify_ready(ready_fd, false);
     return 1;
   }
+  g_root_owner = root_status.owner;
 
   latch_native_mode();
   if (!rescan_modules(true)) {

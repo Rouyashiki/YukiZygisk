@@ -15,6 +15,7 @@
 #include <linux/string.h>
 
 #include "host/host.h"
+#include "host/mount.h"
 #include "host/policy.h"
 #include "host/root_impl.h"
 #include "host/runtime.h"
@@ -60,6 +61,7 @@ int yz_host_init(void)
 
 void yz_host_exit(void)
 {
+	yz_host_mount_exit();
 	if (yz_priv_cred) {
 		yz_abort_creds(yz_priv_cred);
 		yz_priv_cred = NULL;

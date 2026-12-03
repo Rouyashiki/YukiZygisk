@@ -96,6 +96,21 @@ struct yz_umount_pid_cmd {
 	__u32 pid;
 };
 
+#define YZ_IOCTL_SET_CLEAN_MNT_NS _IOC(_IOC_WRITE, YZ_IOCTL_MAGIC, 99, 0)
+
+struct yz_clean_mnt_ns_cmd {
+	__u32 generation;
+	__s32 fd; /* >= 0: set/replace ABI slot; -1: clear ABI slot */
+};
+
+#define YZ_IOCTL_INSTALL_CLEAN_MNT_NS _IOC(_IOC_WRITE, YZ_IOCTL_MAGIC, 100, 0)
+
+struct yz_install_clean_mnt_ns_cmd {
+	__u32 pid;
+	__u32 generation;
+	__u64 user_status_ptr; /* pointer to userspace s32 receiving 0 or -errno */
+};
+
 #define YZ_IOCTL_UNMAP_PID _IOC(_IOC_WRITE, YZ_IOCTL_MAGIC, 55, 0)
 
 #define YZ_MAX_UNMAP_SEGS 8

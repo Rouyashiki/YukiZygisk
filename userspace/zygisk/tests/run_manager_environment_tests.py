@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix='yz-manager-env-') as temporary:
         function(core, 'uint32_t zygisk_snapshot_process_flags(int uid)'),
         function(core, 'uint32_t api_get_flags(void *'),
         function(core, 'int zygisk_inject_decision(int uid)'),
+        function(core, 'bool zygisk_modules_force_denylist_unmount()'),
+        function(core, 'bool zygisk_should_clean_webview_zygote(int uid, bool is_child_zygote)'),
         function(core, 'void run_app_post_impl(JNIEnv *env,'),
     ]))
     binary = build / 'manager_environment_test'

@@ -12,8 +12,11 @@
 
 namespace zygiskd {
 
-// Internal GetProcessFlags bit; never expose it through the module API.
+// Internal GetProcessFlags bits; never expose them through the module API.
 inline constexpr uint32_t kProcessIsManager = 1u << 31;
+inline constexpr uint32_t kCleanWebviewZygote = 1u << 30;
+inline constexpr uint32_t kInternalProcessFlagsMask =
+    kProcessIsManager | kCleanWebviewZygote;
 
 /* One-byte request protocol. */
 enum class Request : uint8_t {
@@ -43,7 +46,15 @@ enum class Request : uint8_t {
   GetModuleLoadState = 27, // -> uint8_t: 0 available, 1 suspended, 2 invalid.
   GetHealth = 28,          // -> authenticated root-only daemon health snapshot.
   PatchTextV2 = 29,
+  InstallCleanMountNs = 37,
 };
+
+struct InstallCleanMountNsRequest {
+  uint32_t generation;
+  uint32_t reserved;
+  uint64_t user_status_ptr;
+};
+static_assert(sizeof(InstallCleanMountNsRequest) == 16);
 
 enum class LogLevel : uint8_t {
   Debug = 0,

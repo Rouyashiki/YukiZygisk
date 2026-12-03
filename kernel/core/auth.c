@@ -694,6 +694,8 @@ int yz_auth_begin(struct yz_auth_session *s, unsigned int request,
 	case YZ_IOCTL_UNREGISTER_ENDPOINT:
 	case YZ_IOCTL_HANDOFF:
 	case YZ_IOCTL_UMOUNT_PID:
+	case YZ_IOCTL_SET_CLEAN_MNT_NS:
+	case YZ_IOCTL_INSTALL_CLEAN_MNT_NS:
 	case YZ_IOCTL_UNMAP_PID:
 	case YZ_IOCTL_UNMAP_SELF:
 	case YZ_IOCTL_PATCH_TEXT:
@@ -745,6 +747,22 @@ int yz_auth_current_ticket(struct yz_auth_ticket *ticket)
 		}
 	}
 	return -EPERM;
+}
+
+u8 yz_auth_current_abi(void)
+{
+	struct yz_auth_session *s;
+
+	lockdep_assert_held(&yz_auth_lock);
+	list_for_each_entry(s, &yz_auth_sessions, list) {
+		if (!yz_auth_is_owner(s, true))
+			continue;
+		if (s->role == YZ_VIOLA_DAEMON64)
+			return YZ_RUNTIME_ABI_64;
+		if (s->role == YZ_VIOLA_DAEMON32)
+			return YZ_RUNTIME_ABI_32;
+	}
+	return 0;
 }
 
 bool yz_auth_ticket_begin(const struct yz_auth_ticket *ticket)

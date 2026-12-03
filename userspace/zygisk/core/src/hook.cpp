@@ -421,11 +421,35 @@ bool yz_app_zygote_can_unmap(JNIEnv *env, jstring nice_name, jint uid) {
   return named_app_zygote && app_uid;
 }
 
+pid_t g_mount_cleaned_pid = 0;
+
+bool prepare_app_child_mount_clean(int uid, bool is_child_zygote, int decision,
+                                   bool *need_clean) {
+  const bool should_clean =
+      decision == 1 || decision == 2 ||
+      zygisk_modules_force_denylist_unmount() ||
+      zygisk_should_clean_webview_zygote(uid, is_child_zygote);
+  if (need_clean != nullptr)
+    *need_clean = should_clean;
+  if (!should_clean)
+    return false;
+  if (current_thread_count() != 1) {
+    ZLOGI("clean-mnt-ns: deferring to fallback unmount (threads!=1)");
+    return false;
+  }
+  if (!zygisk_enter_clean_mount_ns())
+    return false;
+  g_mount_cleaned_pid = getpid();
+  return true;
+}
+
 void finish_app_child(JNIEnv *env, bool can_unmap, bool isolated,
-                      int decision) {
+                      bool fallback_unmount) {
   // Mount cleanup also runs when retirement must keep the Core resident.
-  if (decision == 1 || decision == 2)
+  if (fallback_unmount && g_mount_cleaned_pid != getpid()) {
     zygisk_revert_mounts();
+    g_mount_cleaned_pid = getpid();
+  }
   if (!can_unmap)
     return;
   zygisk_self_destruct(env, isolated);
@@ -663,6 +687,11 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            } else if (ctx.pid == 0) {
              close_inherited_module_fds();
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied =
+               ctx.pid == 0 &&
+               prepare_app_child_mount_clean(uid, is_child_zygote == JNI_TRUE,
+                                             decision, &need_mount_clean);
            auto orig = reinterpret_cast<jint (*)(
                JNIEnv *, jclass, jint, jint, jintArray, jint, jobjectArray,
                jint, jstring, jstring, jintArray, jintArray, jboolean, jstring,
@@ -680,7 +709,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              finish_app_child(env,
                               !is_child_zygote ||
                                   yz_app_zygote_can_unmap(env, nice_name, uid),
-                              is_isolated(uid), decision);
+                              is_isolated(uid),
+                              need_mount_clean && !clean_ns_applied);
            if (is_child_zygote && ctx.pid == 0)
              close_inherited_module_fds();
            g_ctx = nullptr;
@@ -730,6 +760,11 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            } else if (ctx.pid == 0) {
              close_inherited_module_fds();
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied =
+               ctx.pid == 0 &&
+               prepare_app_child_mount_clean(uid, is_child_zygote == JNI_TRUE,
+                                             decision, &need_mount_clean);
            reconcile_fifo_ui_scheduler(&ctx, fifo_ui,
                                        is_top_app == JNI_TRUE &&
                                            use_fifo_ui == JNI_TRUE);
@@ -751,7 +786,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              finish_app_child(env,
                               !is_child_zygote ||
                                   yz_app_zygote_can_unmap(env, nice_name, uid),
-                              is_isolated(uid), decision);
+                              is_isolated(uid),
+                              need_mount_clean && !clean_ns_applied);
            if (is_child_zygote && ctx.pid == 0)
              close_inherited_module_fds();
            g_ctx = nullptr;
@@ -799,6 +835,11 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            } else if (ctx.pid == 0) {
              close_inherited_module_fds(); // isolated: drop inherited leaks
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied =
+               ctx.pid == 0 &&
+               prepare_app_child_mount_clean(uid, is_child_zygote == JNI_TRUE,
+                                             decision, &need_mount_clean);
            auto orig = reinterpret_cast<jint (*)(
                JNIEnv *, jclass, jint, jint, jintArray, jint, jobjectArray,
                jint, jstring, jstring, jintArray, jintArray, jboolean, jstring,
@@ -816,7 +857,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              finish_app_child(env,
                               !is_child_zygote ||
                                   yz_app_zygote_can_unmap(env, nice_name, uid),
-                              is_isolated(uid), decision);
+                              is_isolated(uid),
+                              need_mount_clean && !clean_ns_applied);
            if (is_child_zygote && ctx.pid == 0)
              close_inherited_module_fds();
            g_ctx = nullptr;
@@ -867,6 +909,11 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            } else if (ctx.pid == 0) {
              close_inherited_module_fds();
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied =
+               ctx.pid == 0 &&
+               prepare_app_child_mount_clean(uid, is_child_zygote == JNI_TRUE,
+                                             decision, &need_mount_clean);
            reconcile_fifo_ui_scheduler(&ctx, fifo_ui,
                                        is_top_app == JNI_TRUE &&
                                            use_fifo_ui == JNI_TRUE);
@@ -888,7 +935,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              finish_app_child(env,
                               !is_child_zygote ||
                                   yz_app_zygote_can_unmap(env, nice_name, uid),
-                              is_isolated(uid), decision);
+                              is_isolated(uid),
+                              need_mount_clean && !clean_ns_applied);
            if (is_child_zygote && ctx.pid == 0)
              close_inherited_module_fds();
            g_ctx = nullptr;
@@ -930,6 +978,9 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              zygisk_load_modules(env);
              zygisk_run_app_pre(&args);
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied = prepare_app_child_mount_clean(
+               uid, is_child_zygote == JNI_TRUE, decision, &need_mount_clean);
            reinterpret_cast<void (*)(
                JNIEnv *, jclass, jint, jint, jintArray, jint, jobjectArray,
                jint, jstring, jstring, jboolean, jstring, jstring, jboolean,
@@ -942,7 +993,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            if (run_modules)
              zygisk_run_app_post(env, &args);
            g_ctx = nullptr;
-           finish_app_child(env, can_unmap, is_isolated(uid), decision);
+           finish_app_child(env, can_unmap, is_isolated(uid),
+                            need_mount_clean && !clean_ns_applied);
          })},
     {"nativeSpecializeAppProcess",
      "(II[II[[IILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;"
@@ -981,6 +1033,9 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              zygisk_load_modules(env);
              zygisk_run_app_pre(&args);
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied = prepare_app_child_mount_clean(
+               uid, is_child_zygote == JNI_TRUE, decision, &need_mount_clean);
            reinterpret_cast<void (*)(
                JNIEnv *, jclass, jint, jint, jintArray, jint, jobjectArray,
                jint, jstring, jstring, jboolean, jstring, jstring, jboolean,
@@ -994,7 +1049,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            if (run_modules)
              zygisk_run_app_post(env, &args);
            g_ctx = nullptr;
-           finish_app_child(env, can_unmap, is_isolated(uid), decision);
+           finish_app_child(env, can_unmap, is_isolated(uid),
+                            need_mount_clean && !clean_ns_applied);
          })},
     {"nativeSpecializeAppProcess",
      "(III[II[[IILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;"
@@ -1034,6 +1090,9 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
              zygisk_load_modules(env);
              zygisk_run_app_pre(&args);
            }
+           bool need_mount_clean = false;
+           const bool clean_ns_applied = prepare_app_child_mount_clean(
+               uid, is_child_zygote == JNI_TRUE, decision, &need_mount_clean);
            reinterpret_cast<void (*)(
                JNIEnv *, jclass, jint, jint, jint, jintArray, jint,
                jobjectArray, jint, jstring, jstring, jboolean, jstring, jstring,
@@ -1047,7 +1106,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            if (run_modules)
              zygisk_run_app_post(env, &args);
            g_ctx = nullptr;
-           finish_app_child(env, can_unmap, is_isolated(uid), decision);
+           finish_app_child(env, can_unmap, is_isolated(uid),
+                            need_mount_clean && !clean_ns_applied);
          })},
     /* system_server fork. */
     {"nativeForkSystemServer", "(II[II[[IJJ)I",
@@ -1096,9 +1156,14 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
      reinterpret_cast<void *>(+[](JNIEnv *env, jclass clazz) -> void {
        reinterpret_cast<void (*)(JNIEnv *, jclass)>(
            g_zygote_methods[kNativeZygoteInit].fnPtr)(env, clazz);
-       if (g_zygote_pid != 0 && getpid() != g_zygote_pid)
-         finish_app_child(env, true, is_isolated(getuid()),
-                          forked_decision(true, getuid()));
+       if (g_zygote_pid != 0 && getpid() != g_zygote_pid) {
+         const int decision = forked_decision(true, getuid());
+         const bool fallback =
+             g_mount_cleaned_pid != getpid() &&
+             (decision == 1 || decision == 2 ||
+              zygisk_modules_force_denylist_unmount());
+         finish_app_child(env, true, is_isolated(getuid()), fallback);
+       }
      })},
 }};
 
