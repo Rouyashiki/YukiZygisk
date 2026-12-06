@@ -185,7 +185,7 @@ class ViolaTests(unittest.TestCase):
         subprocess.run([cxx, *flags, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-c", str(ROOT / "userspace/zygisk/endpoint.cpp"),
             "-o", str(endpoint_object)], check=True)
-        loader_links = [*loader_objects, str(recovery_object), str(endpoint_object), "-lstdc++"]
+        loader_links = [*loader_objects, str(recovery_object), str(endpoint_object), "-lz", "-lstdc++"]
         cls.loader_fixture = cls.base / "viola-module-loader"
         subprocess.run([cxx, *flags, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), str(ROOT / "tests/viola/module_loader.cpp"),
@@ -296,6 +296,90 @@ class ViolaTests(unittest.TestCase):
                 self.assertEqual(calls, 0)
         finally:
             path.write_bytes(original)
+
+    def test_kernel_config_guard_rejects_symbol_hiding_and_warns_on_susfs(self):
+        import errno
+        import gzip
+        subprocess.run([str(self.kernel_fixture), "--self-test-guard"], check=True, timeout=3)
+        with tempfile.TemporaryDirectory(dir=self.base) as temporary:
+            root = Path(temporary)
+            hide_cfg = root / "hide.gz"
+            hide_cfg.write_bytes(gzip.compress(
+                b"CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\nCONFIG_KSU_SUSFS_SUS_PATH=y\n"
+                b"CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\n"))
+            rejected = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(hide_cfg)],
+                                      capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, rejected.stdout.split())), (-errno.EBUSY, 0))
+            self.assertIn("refusing initialization", rejected.stderr)
+            self.assertIn("CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y", rejected.stderr)
+            self.assertNotIn("continuing initialization", rejected.stderr)
+
+            warn_cfg = root / "warn.gz"
+            warn_cfg.write_bytes(gzip.compress(
+                b"CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n"
+                b"# CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS is not set\n"))
+            warned = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(warn_cfg)],
+                                    capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, warned.stdout.split())), (0, 1))
+            self.assertIn("CONFIG_KSU_SUSFS=y", warned.stderr)
+            self.assertIn("continuing initialization", warned.stderr)
+            self.assertNotIn("refusing initialization", warned.stderr)
+
+            clean_cfg = root / "clean.gz"
+            clean_cfg.write_bytes(gzip.compress(
+                b"# CONFIG_KSU_SUSFS=y\nCONFIG_KSU_SUSFS=n\n"
+                b"OTHER_CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\n"))
+            clean = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(clean_cfg)],
+                                   capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, clean.stdout.split())), (0, 1))
+            self.assertEqual(clean.stderr, "")
+
+            exact_2m = root / "exact-2m.gz"
+            tail = b"\nCONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\n"
+            exact_2m.write_bytes(gzip.compress(b"#" * (2 * 1024 * 1024 - len(tail)) + tail))
+            exact_res = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(exact_2m)],
+                                       capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, exact_res.stdout.split())), (-errno.EBUSY, 0))
+
+            over_2m = root / "over-2m.gz"
+            over_2m.write_bytes(gzip.compress(b"#" * (2 * 1024 * 1024) + b"\n"))
+            over_res = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(over_2m)],
+                                      capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, over_res.stdout.split())), (0, 1))
+            self.assertIn("running kernel config unavailable", over_res.stderr)
+
+            corrupt_cfg = root / "corrupt.gz"
+            corrupt_cfg.write_bytes(b"not a gzip stream")
+            nul_cfg = root / "nul.gz"
+            nul_cfg.write_bytes(gzip.compress(b"CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y\0\n"))
+            fifo_cfg = root / "fifo.gz"
+            os.mkfifo(fifo_cfg)
+            for fallback in (root / "missing.gz", corrupt_cfg, nul_cfg, fifo_cfg):
+                with self.subTest(fallback=fallback.name):
+                    allowed = subprocess.run([str(self.kernel_fixture), str(self.module), "0", str(fallback)],
+                                             capture_output=True, text=True, check=True, timeout=3)
+                    self.assertEqual(tuple(map(int, allowed.stdout.split())), (0, 1))
+                    self.assertIn("running kernel config unavailable", allowed.stderr)
+
+            lkm_busy_env = {**os.environ, "VIOLA_FIXTURE_INIT_ERRNO": str(errno.EBUSY)}
+            lkm_busy = subprocess.run(
+                [str(self.kernel_fixture), str(self.module), "0", str(root / "missing.gz")],
+                env=lkm_busy_env, capture_output=True, text=True, check=True, timeout=3)
+            self.assertEqual(tuple(map(int, lkm_busy.stdout.split())), (-errno.EBUSY, 1))
+            self.assertIn("running kernel config unavailable", lkm_busy.stderr)
+            self.assertIn("kernel module refused initialization", lkm_busy.stderr)
+
+            launch_hide = subprocess.run(
+                [str(self.kernel_fixture), "--launch-config", str(self.module), str(hide_cfg)],
+                capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(int(launch_hide.stdout.strip()), -errno.EBUSY)
+            self.assertIn("refusing initialization", launch_hide.stderr)
+
+            launch_lkm_busy = subprocess.run(
+                [str(self.kernel_fixture), "--launch-config", str(self.module), str(root / "missing.gz")],
+                env=lkm_busy_env, capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(int(launch_lkm_busy.stdout.strip()), -errno.EBUSY)
+            self.assertIn("kernel module refused initialization", launch_lkm_busy.stderr)
 
     @classmethod
     def cleanup_keys(cls):

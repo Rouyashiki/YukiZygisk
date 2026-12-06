@@ -10,6 +10,7 @@
 #include "kernel/uapi/viola.h"
 #include "kernel/uapi/viola_health.h"
 #include "kernel/uapi/yukizygisk.h"
+#include "kernel_config_guard.h"
 #include "module_loader.h"
 #include "recovery.h"
 #include "userspace/common/runtime_guard.h"
@@ -36,6 +37,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #ifndef AT_EMPTY_PATH
 #define AT_EMPTY_PATH 0x1000
@@ -59,6 +61,7 @@ struct package {
 static int64_t monotonic_ms(void);
 static struct yz_runtime_guard startup_guard;
 static yz_runtime_property_reader startup_property = yz_runtime_property;
+static const char *kernel_config_path = "/proc/config.gz";
 
 static int check_startup_runtime(void) {
   return yz_runtime_guard_check(&startup_guard, startup_property);
@@ -474,6 +477,186 @@ static uint32_t detect_kmi(struct package *package) {
   return kmi > 0 ? (uint32_t)kmi : 0;
 }
 
+static int read_compressed_config(int fd, uint8_t **out_data,
+                                  size_t *out_size) {
+  size_t capacity = 65536;
+  size_t size = 0;
+  uint8_t *buffer = malloc(capacity);
+  if (!buffer)
+    return -ENOMEM;
+  for (;;) {
+    if (size == capacity) {
+      if (capacity >= YZ_KCONFIG_MAX_BYTES) {
+        uint8_t extra;
+        ssize_t count;
+        do {
+          count = read(fd, &extra, 1);
+        } while (count < 0 && errno == EINTR);
+        if (count == 0)
+          break;
+        free(buffer);
+        return count < 0 ? -(errno ? errno : EIO) : -E2BIG;
+      }
+      size_t next = capacity * 2;
+      if (next > YZ_KCONFIG_MAX_BYTES)
+        next = YZ_KCONFIG_MAX_BYTES;
+      uint8_t *grown = realloc(buffer, next);
+      if (!grown) {
+        free(buffer);
+        return -ENOMEM;
+      }
+      buffer = grown;
+      capacity = next;
+    }
+    ssize_t count = read(fd, buffer + size, capacity - size);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count < 0) {
+      int error = errno ? errno : EIO;
+      free(buffer);
+      return -error;
+    }
+    if (count == 0)
+      break;
+    size += (size_t)count;
+  }
+  if (!size) {
+    free(buffer);
+    return -EINVAL;
+  }
+  *out_data = buffer;
+  *out_size = size;
+  return 0;
+}
+
+static int inflate_gzip_config(const uint8_t *compressed,
+                               size_t compressed_size, char **out_text,
+                               size_t *out_size) {
+  z_stream stream;
+  memset(&stream, 0, sizeof(stream));
+  stream.next_in = (Bytef *)(uintptr_t)compressed;
+  stream.avail_in = (uInt)compressed_size;
+  if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK)
+    return -EINVAL;
+  const size_t max_stream_capacity = (size_t)YZ_KCONFIG_MAX_BYTES + 1;
+  size_t capacity = 262144;
+  size_t size = 0;
+  char *text = malloc(capacity + 1);
+  if (!text) {
+    inflateEnd(&stream);
+    return -ENOMEM;
+  }
+  int rc = Z_OK;
+  while (rc != Z_STREAM_END) {
+    if (size == capacity) {
+      if (capacity >= max_stream_capacity) {
+        free(text);
+        inflateEnd(&stream);
+        return -E2BIG;
+      }
+      size_t next = capacity * 2;
+      if (next > max_stream_capacity)
+        next = max_stream_capacity;
+      char *grown = realloc(text, next + 1);
+      if (!grown) {
+        free(text);
+        inflateEnd(&stream);
+        return -ENOMEM;
+      }
+      text = grown;
+      capacity = next;
+    }
+    stream.next_out = (Bytef *)(text + size);
+    stream.avail_out = (uInt)(capacity - size);
+    rc = inflate(&stream, Z_NO_FLUSH);
+    size = capacity - (size_t)stream.avail_out;
+    if (size > YZ_KCONFIG_MAX_BYTES) {
+      free(text);
+      inflateEnd(&stream);
+      return -E2BIG;
+    }
+    if (rc != Z_OK && rc != Z_STREAM_END) {
+      free(text);
+      inflateEnd(&stream);
+      return -EINVAL;
+    }
+    if (rc == Z_OK && stream.avail_out > 0 && stream.avail_in == 0) {
+      free(text);
+      inflateEnd(&stream);
+      return -EINVAL;
+    }
+  }
+  int trailing = stream.avail_in != 0;
+  inflateEnd(&stream);
+  if (trailing || !size || memchr(text, '\0', size)) {
+    free(text);
+    return -EINVAL;
+  }
+  text[size] = '\0';
+  *out_text = text;
+  *out_size = size;
+  return 0;
+}
+
+static int check_kernel_config(void) {
+  if (!kernel_config_path)
+    return 0;
+  int fd = open(kernel_config_path,
+                O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) {
+    int error = errno ? errno : EIO;
+    fprintf(stderr,
+            "viola: warning: running kernel config unavailable (%s); "
+            "allowing initialization\n",
+            strerror(error));
+    return 0;
+  }
+  struct stat st;
+  int stat_failed = fstat(fd, &st) != 0;
+  if (stat_failed || !S_ISREG(st.st_mode)) {
+    int error = stat_failed ? (errno ? errno : EIO) : EINVAL;
+    close(fd);
+    fprintf(stderr,
+            "viola: warning: running kernel config unavailable (%s); "
+            "allowing initialization\n",
+            strerror(error));
+    return 0;
+  }
+  uint8_t *compressed = NULL;
+  size_t compressed_size = 0;
+  int result = read_compressed_config(fd, &compressed, &compressed_size);
+  close(fd);
+  char *config = NULL;
+  size_t config_size = 0;
+  if (!result)
+    result = inflate_gzip_config(compressed, compressed_size, &config,
+                                 &config_size);
+  free(compressed);
+  if (result) {
+    fprintf(stderr,
+            "viola: warning: running kernel config unavailable (%s); "
+            "allowing initialization\n",
+            strerror(-result));
+    return 0;
+  }
+  enum yz_kconfig_verdict verdict = yz_scan_kernel_config(config, config_size);
+  free(config);
+  if (verdict == YZ_KCONFIG_REJECT_HIDE_SYMBOLS) {
+    fprintf(stderr,
+            "viola: refusing initialization: running kernel has %s "
+            "(required KernelSU symbols are stripped)\n",
+            YZ_KCONFIG_HIDE_SYMBOLS_LINE);
+    return -EBUSY;
+  }
+  if (verdict == YZ_KCONFIG_WARN_SUSFS) {
+    fprintf(stderr,
+            "viola: warning: running kernel has %s; continuing "
+            "initialization\n",
+            YZ_KCONFIG_SUSFS_LINE);
+  }
+  return 0;
+}
+
 static int load_kernel(struct package *package, uint32_t kmi) {
   struct viola_entry entry;
   int result = viola_manifest_find(&package->catalog, VIOLA_ROLE_KO,
@@ -496,6 +679,8 @@ static int load_kernel(struct package *package, uint32_t kmi) {
     result = viola_check_payload(&entry, buffer, (size_t)entry.size);
   if (!result && mprotect(buffer, (size_t)entry.size, PROT_READ))
     result = -errno;
+  if (!result)
+    result = check_kernel_config();
   if (!result) {
     int ksu = module_present("kernelsu");
     if (ksu < 0)
@@ -508,6 +693,11 @@ static int load_kernel(struct package *package, uint32_t kmi) {
       result = viola_load_verified_kernel(buffer, (size_t)entry.size,
                                           parameters,
                                           admission_syscall);
+      if (result == -EBUSY) {
+        fputs("viola: kernel module refused initialization "
+              "(incompatible kernel config or root conflict; see dmesg)\n",
+              stderr);
+      }
     }
   }
   munmap(buffer, (size_t)entry.size);
@@ -891,7 +1081,8 @@ static int launch(struct package *package, int64_t deadline) {
      * directly while init_module is executing. */
     result = loaded ? restart_worker(package, pipefd[1]) :
                       launch_worker(package, pipefd[1], 0, kmi);
-    ssize_t notified = write(pipefd[1], "0", 1);
+    char notice = result == -EUCLEAN ? 'R' : result == -EBUSY ? 'B' : '0';
+    ssize_t notified = write(pipefd[1], &notice, 1);
     (void)notified;
     _exit(result ? 1 : 0);
   }
@@ -912,7 +1103,7 @@ static int launch(struct package *package, int64_t deadline) {
       break;
     char ready = 0;
     if (read(pipefd[0], &ready, 1) != 1 || ready != '1') {
-      result = ready == 'R' ? -EUCLEAN : -EIO;
+      result = ready == 'R' ? -EUCLEAN : ready == 'B' ? -EBUSY : -EIO;
       break;
     }
     query = control_open(YZ_PRCTL_CONTROL_OPTION, YZ_PRCTL_CONTROL_MAGIC);

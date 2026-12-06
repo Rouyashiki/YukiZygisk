@@ -25,6 +25,7 @@
 #include <linux/string.h>
 #include <linux/version.h>
 
+#include "host/config_guard.h"
 #include "host/root_impl.h"
 #include "host/runtime.h"
 
@@ -551,6 +552,12 @@ int yz_host_runtime_init(void)
 	ret = yz_init_symbol_resolver();
 	if (ret)
 		return ret;
+
+	ret = yz_host_config_guard_check();
+	if (ret) {
+		yz_host_runtime_exit();
+		return ret;
+	}
 
 	ret = yz_resolve_runtime_symbols();
 	if (ret) {

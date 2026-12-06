@@ -19,6 +19,7 @@ yukizygisk-objs := \
 	core/viola_monocypher.o \
 	core/viola_ed25519.o \
 	host/runtime.o \
+	host/config_guard.o \
 	host/root_impl.o \
 	host/mount.o \
 	host/policy.o \

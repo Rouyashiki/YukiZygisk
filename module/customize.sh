@@ -67,6 +67,22 @@ arm64-v8a) ;;
 *) abort "! Unsupported ABI for this package: $ABI" ;;
 esac
 
+yz_config_status=0
+yz_inspect_kernel_config || yz_config_status=$?
+case "$yz_config_status" in
+0) ;;
+1)
+	ui_print "! Unsupported kernel configuration: CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+	abort "! SUSFS symbol hiding strips required KernelSU symbols; aborting YukiZygisk installation"
+	;;
+2)
+	ui_print "! Warning: CONFIG_KSU_SUSFS=y detected without symbol hiding; continuing installation"
+	;;
+3)
+	ui_print "- Kernel config (/proc/config.gz) unavailable; deferring SUSFS check to LKM initialization"
+	;;
+esac
+
 KERNEL_RELEASE="$(uname -r 2>/dev/null)" || abort "! Cannot read kernel release"
 [ -n "$KERNEL_RELEASE" ] || abort "! Cannot read kernel release"
 if ! KMI="$(yz_detect_kmi "$KERNEL_RELEASE")"; then

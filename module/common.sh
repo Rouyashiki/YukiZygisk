@@ -98,3 +98,42 @@ yz_lsmod() {
 yz_ksu_module_loaded() {
 	yz_lsmod 2>/dev/null | yz_module_list_has kernelsu
 }
+
+yz_read_kernel_config() {
+	yz_config_path="${1:-/proc/config.gz}"
+	[ -f "$yz_config_path" ] && [ ! -L "$yz_config_path" ] && [ -r "$yz_config_path" ] || return 1
+	if command -v gzip >/dev/null 2>&1 && gzip -dc "$yz_config_path" 2>/dev/null; then
+		return 0
+	fi
+	if command -v zcat >/dev/null 2>&1 && zcat "$yz_config_path" 2>/dev/null; then
+		return 0
+	fi
+	if command -v toybox >/dev/null 2>&1 && toybox zcat "$yz_config_path" 2>/dev/null; then
+		return 0
+	fi
+	if command -v busybox >/dev/null 2>&1 && busybox zcat "$yz_config_path" 2>/dev/null; then
+		return 0
+	fi
+	return 1
+}
+
+# 0: compatible; 1: symbol-hiding SUSFS; 2: SUSFS without symbol hiding; 3: unavailable
+yz_inspect_kernel_config() {
+	yz_config_text="$(yz_read_kernel_config "${1:-/proc/config.gz}")" || return 3
+	[ -n "$yz_config_text" ] || return 3
+	yz_nl='
+'
+	yz_cr="$(printf '\r')"
+	yz_framed="$yz_nl$yz_config_text$yz_nl"
+	case "$yz_framed" in
+	*"${yz_nl}CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y${yz_nl}"* | \
+	*"${yz_nl}CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y${yz_cr}${yz_nl}"*)
+		return 1
+		;;
+	*"${yz_nl}CONFIG_KSU_SUSFS=y${yz_nl}"* | \
+	*"${yz_nl}CONFIG_KSU_SUSFS=y${yz_cr}${yz_nl}"*)
+		return 2
+		;;
+	esac
+	return 0
+}
