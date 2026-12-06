@@ -19,8 +19,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIMARY = "71B2B58C2A543472BE0DA0D8F580A2CEEF67DC98"
-SIGNER = "C01D42FA249B2E23C28F4B0347E533340DE325A5"
+PRIMARY = "1917AD3567B48E939E55CA84CF8A8C17092FAA10"
+SIGNER = "084560AA24C99E055FB74234557B3B4229907D3F"
 MAGIC = b"VIOLA\0\1\0"
 PROJECT = b"YukiZygisk".ljust(16, b"\0")
 KMIS = ["none", "android12-5.10", "android13-5.10", "android13-5.15",
@@ -135,8 +135,8 @@ def subpackets(data):
 
 
 def signature(body):
-    if len(body) < 10 or body[0] != 4 or body[2] != 22 or body[3] not in (8, 9, 10):
-        fail("certificate signatures must be v4 Ed25519 with SHA256/384/512")
+    if len(body) < 10 or body[0] != 4 or body[2] != 19 or body[3] != 10:
+        fail("certificate signatures must be v4 ECDSA P-521 with SHA512")
     hlen = int.from_bytes(body[4:6], "big")
     end = 6 + hlen
     if end + 2 > len(body):
@@ -157,9 +157,9 @@ def signature(body):
         pos += 2
         size = (bits + 7) // 8
         value = body[pos:pos + size]
-        if not 1 <= size <= 32 or len(value) != size or int.from_bytes(value, "big").bit_length() != bits:
+        if not 1 <= bits <= 521 or len(value) != size or int.from_bytes(value, "big").bit_length() != bits:
             fail("invalid signature MPI")
-        raw += value.rjust(32, b"\0")
+        raw += value.rjust(66, b"\0")
         pos += size
     if pos != len(body):
         fail("trailing certificate signature data")
@@ -187,21 +187,37 @@ def key_fingerprint(body):
 
 
 def raw_key(body):
-    if len(body) != 51 or body[5:19] != bytes.fromhex("16092b06010401da470f01010740"):
-        fail("approved keys must use the Ed25519Legacy curve")
-    return body[19:]
+    from cryptography.hazmat.primitives.asymmetric import ec
+    if (len(body) != 147 or body[0] != 4 or
+            body[5:15] != bytes.fromhex("13052b81040023042304") or
+            body[15] > 1 or body[81] > 1):
+        fail("approved keys must use the NIST P-521 curve")
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP521R1(), body[14:])
+    except ValueError:
+        fail("invalid NIST P-521 public key")
+    return body[15:]
 
 
 def verify_cert_signature(sig, public, message):
     from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    h = hashlib.new({8: "sha256", 9: "sha384", 10: "sha512"}[sig["hash"]])
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+    if sig["hash"] != 10:
+        return False
+    h = hashlib.sha512()
     h.update(message + sig["header"] + b"\x04\xff" + len(sig["header"]).to_bytes(4, "big"))
     digest = h.digest()
     if digest[:2] != sig["prefix"]:
         return False
+    r = int.from_bytes(sig["raw"][:66], "big")
+    s = int.from_bytes(sig["raw"][66:], "big")
+    if r == 0 or s == 0:
+        return False
     try:
-        Ed25519PublicKey.from_public_bytes(public).verify(sig["raw"], digest)
+        der = utils.encode_dss_signature(r, s)
+        key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP521R1(), b"\x04" + public)
+        key.verify(der, digest, ec.ECDSA(utils.Prehashed(hashes.SHA512())))
         return True
     except (InvalidSignature, ValueError):
         return False

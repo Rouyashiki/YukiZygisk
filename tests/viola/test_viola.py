@@ -110,9 +110,9 @@ class ViolaTests(unittest.TestCase):
         cls.gpg = shutil.which("gpg")
         if not cls.gpg:
             raise RuntimeError("GPG is required for real detached signature fixtures")
-        cls.command("--quick-generate-key", "Viola disposable test <test@example.invalid>", "ed25519", "cert", "1d")
+        cls.command("--quick-generate-key", "Viola disposable test <test@example.invalid>", "nistp521", "cert", "1d")
         cls.primary = cls.fingerprints()[0]
-        cls.command("--quick-add-key", cls.primary, "ed25519", "sign", "1d")
+        cls.command("--quick-add-key", cls.primary, "nistp521/sign", "sign", "1d")
         cls.signer = cls.fingerprints()[1]
         cls.public = cls.command("--export", cls.primary)
         cls.context_dir = cls.base / "context"
@@ -145,15 +145,15 @@ class ViolaTests(unittest.TestCase):
         (cls.module / "viola.manifest").write_bytes(cls.manifest)
         (cls.module / "viola.sig").write_bytes(cls.signature)
         shared = ROOT / "shared/viola"
+        libecc_c = str(shared / "viola_libecc.c")
         cls.library_path = cls.base / "libviola-test.so"
         cc = os.environ.get("CC", "cc")
-        flags = ["-DVIOLA_NO_ARGON2"]
+        flags = ["-I" + str(shared / "vendor/libecc/include")]
         if SANITIZERS:
             flags += ["-fsanitize=" + SANITIZERS, "-fno-omit-frame-pointer", "-g"]
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
             "-I" + str(shared), "-I" + str(cls.context_dir), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
-            "-o", str(cls.library_path)], check=True)
+            libecc_c, "-o", str(cls.library_path)], check=True)
         cls.lib = C.CDLL(str(cls.library_path))
         cls.lib.viola_manifest_verify.argtypes = [C.c_void_p, C.c_size_t, C.c_void_p, C.c_size_t, C.POINTER(View)]
         cls.lib.viola_manifest_verify.restype = C.c_int
@@ -162,8 +162,7 @@ class ViolaTests(unittest.TestCase):
         cls.host_verifier = cls.base / "viola-host"
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(shared), "-I" + str(cls.context_dir), str(ROOT / "userspace/viola/host_verify.c"),
-            str(shared / "viola.c"), str(shared / "vendor/monocypher.c"),
-            str(shared / "vendor/monocypher-ed25519.c"), "-o", str(cls.host_verifier)], check=True)
+            str(shared / "viola.c"), libecc_c, "-o", str(cls.host_verifier)], check=True)
         cls.launcher_verifier = cls.base / "viola-launcher-verify"
         cxx = os.environ.get("CXX", "c++")
         loader_dir = ROOT / "userspace/viola"
@@ -192,32 +191,27 @@ class ViolaTests(unittest.TestCase):
             *loader_links, "-Wl,--wrap=open", "-o", str(cls.loader_fixture)], check=True)
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-I" + str(shared), "-I" + str(cls.context_dir),
-            str(ROOT / "userspace/viola/main.c"), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
+            str(ROOT / "userspace/viola/main.c"), str(shared / "viola.c"), libecc_c,
             *loader_links, "-o", str(cls.launcher_verifier)], check=True)
         cls.recovery_fixture = cls.base / "viola-recovery"
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-I" + str(shared), "-I" + str(cls.context_dir),
-            str(ROOT / "tests/viola/recovery.c"), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
+            str(ROOT / "tests/viola/recovery.c"), str(shared / "viola.c"), libecc_c,
             *loader_links, "-o", str(cls.recovery_fixture)], check=True)
         cls.kernel_fixture = cls.base / "viola-load-kernel"
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-I" + str(shared), "-I" + str(cls.context_dir),
-            str(ROOT / "tests/viola/load_kernel.c"), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
+            str(ROOT / "tests/viola/load_kernel.c"), str(shared / "viola.c"), libecc_c,
             *loader_links, "-o", str(cls.kernel_fixture)], check=True)
         cls.exec_fixture = cls.base / "viola-exec-daemon"
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-I" + str(shared), "-I" + str(cls.context_dir),
-            str(ROOT / "tests/viola/exec_daemon.c"), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
+            str(ROOT / "tests/viola/exec_daemon.c"), str(shared / "viola.c"), libecc_c,
             *loader_links, "-o", str(cls.exec_fixture)], check=True)
         cls.deploy_fixture = cls.base / "viola-deploy-cores"
         subprocess.run([cc, *flags, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-I" + str(ROOT), "-I" + str(shared), "-I" + str(cls.context_dir),
-            str(ROOT / "tests/viola/deploy_cores.c"), str(shared / "viola.c"),
-            str(shared / "vendor/monocypher.c"), str(shared / "vendor/monocypher-ed25519.c"),
+            str(ROOT / "tests/viola/deploy_cores.c"), str(shared / "viola.c"), libecc_c,
             *loader_links, "-o", str(cls.deploy_fixture)], check=True)
         auth = (ROOT / "kernel/core/auth.c").read_text()
         enum_start = auth.index("enum yz_auth_startup_state {")
@@ -466,16 +460,60 @@ class ViolaTests(unittest.TestCase):
         self.assertEqual(self.verify(bytes(data), self.sign(bytes(data))), 2)
 
     def test_sha256_signature_is_outside_runtime_profile(self):
-        self.assertEqual(self.verify(sig=self.sign(self.manifest, "SHA256")), 3)
+        _, body = next(V.packets(self.signature))
+        mutated = bytearray(body)
+        mutated[3] = 8  # OpenPGP SHA-256 hash ID (forbidden by RFC 6637 & Viola P-521 profile)
+        hlen = int.from_bytes(mutated[4:6], "big")
+        end = 6 + hlen
+        ulen = int.from_bytes(mutated[end:end + 2], "big")
+        prefix_off = end + 2 + ulen
+        digest = hashlib.sha256(self.manifest + bytes(mutated[:end]) + b"\x04\xff" + end.to_bytes(4, "big")).digest()
+        mutated[prefix_off:prefix_off + 2] = digest[:2]
+        with self.assertRaisesRegex(ValueError, "SHA512"):
+            V.signature(bytes(mutated))
+        self.assertEqual(self.verify(sig=pgp_packet(2, bytes(mutated))), 3)
 
     def test_another_real_signing_key_is_not_authorized(self):
-        self.command("--quick-add-key", self.primary, "ed25519", "sign", "1d")
+        self.command("--quick-add-key", self.primary, "nistp521/sign", "sign", "1d")
         other = self.fingerprints()[-1]
         path, sig = self.base / "other-message", self.base / "other-signature"
         path.write_bytes(self.manifest)
         self.command("--local-user", other + "!", "--digest-algo", "SHA512",
                      "--output", str(sig), "--detach-sign", str(path))
         self.assertEqual(self.verify(sig=sig.read_bytes()), 3)
+
+    def test_non_p521_certificates_and_signatures_are_rejected(self):
+        for curve in ("ed25519", "nistp256"):
+            with self.subTest(curve=curve), tempfile.TemporaryDirectory(dir=self.base) as tmp:
+                home = Path(tmp) / "gnupg"
+                home.mkdir(mode=0o700)
+                def run_gpg(*extra):
+                    result = subprocess.run([self.gpg, "--no-options", "--homedir", str(home),
+                        "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", "", *extra],
+                        capture_output=True)
+                    if result.returncode:
+                        raise RuntimeError(result.stderr.decode(errors="replace"))
+                    return result.stdout
+                try:
+                    run_gpg("--quick-generate-key", f"Viola {curve} <test@example.invalid>", curve, "cert", "1d")
+                    fprs = [line.split(":")[9] for line in run_gpg("--with-colons", "--list-keys").decode().splitlines()
+                            if line.startswith("fpr:")]
+                    primary = fprs[0]
+                    sub_algo = f"{curve}/sign" if curve.startswith("nistp") else curve
+                    run_gpg("--quick-add-key", primary, sub_algo, "sign", "1d")
+                    signer = [line.split(":")[9] for line in run_gpg("--with-colons", "--list-keys").decode().splitlines()
+                              if line.startswith("fpr:")][-1]
+                    cert = run_gpg("--export", primary)
+                    with self.assertRaisesRegex(ValueError, "NIST P-521"):
+                        V.validate_certificate(cert, signer, "dev")
+                    msg_path = Path(tmp) / "message.bin"
+                    sig_path = Path(tmp) / "message.sig"
+                    msg_path.write_bytes(self.manifest)
+                    run_gpg("--local-user", signer + "!", "--digest-algo", "SHA512",
+                            "--output", str(sig_path), "--detach-sign", str(msg_path))
+                    self.assertEqual(self.verify(sig=sig_path.read_bytes()), 3)
+                finally:
+                    subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], capture_output=True)
 
     def test_short_mpi_from_real_gpg_output(self):
         data = bytearray(self.manifest)
@@ -484,7 +522,7 @@ class ViolaTests(unittest.TestCase):
             sig = self.sign(bytes(data))
             _, body = next(V.packets(sig))
             raw = V.signature(body)["raw"]
-            if raw[0] == 0 or raw[32] == 0:
+            if raw[0] == 0 or raw[66] == 0:
                 self.assertEqual(self.verify(bytes(data), sig), 0)
                 return
         self.fail("GPG did not produce a short-MPI fixture within the bounded search")

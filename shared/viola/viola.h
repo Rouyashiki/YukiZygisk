@@ -65,6 +65,12 @@ struct viola_entry {
 	uint64_t size;
 	const uint8_t *sha512;
 };
+struct viola_sha512_ctx {
+	uint64_t total[2];
+	uint64_t state[8];
+	uint8_t buffer[128];
+	uint64_t magic;
+};
 int viola_manifest_parse(const void *data, size_t size, struct viola_manifest_view *out);
 /* verify authenticates the signature AND checks this build's identity. */
 int viola_manifest_verify(const void *data, size_t size, const void *signature,
@@ -73,6 +79,10 @@ int viola_manifest_find(const struct viola_manifest_view *view, uint16_t role, u
 			uint32_t kmi, struct viola_entry *out);
 int viola_check_identity(const struct viola_manifest_view *view);
 int viola_check_payload(const struct viola_entry *entry, const void *data, size_t size);
+void viola_sha512_init(struct viola_sha512_ctx *ctx);
+void viola_sha512_update(struct viola_sha512_ctx *ctx, const void *data, size_t size);
+void viola_sha512_final(struct viola_sha512_ctx *ctx, uint8_t out[VIOLA_DIGEST_SIZE]);
+int viola_verify64(const uint8_t a[VIOLA_DIGEST_SIZE], const uint8_t b[VIOLA_DIGEST_SIZE]);
 int viola_hash(uint8_t out[VIOLA_DIGEST_SIZE], const void *data, size_t size);
 int viola_entry_at(const struct viola_manifest_view *view, unsigned index, struct viola_entry *out);
 const char *viola_role_name(uint16_t role);

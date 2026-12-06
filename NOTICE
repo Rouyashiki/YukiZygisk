@@ -49,10 +49,11 @@ Third-party components
     CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
     THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-  - Viola includes Monocypher 4.0.3 by Loup Vaillant under
-    BSD-2-Clause OR CC0-1.0. The source retains the original notices;
-    generated packages do not carry standalone license files.
-    Source: https://github.com/LoupVaillant/Monocypher/tree/4.0.3
+  - Viola includes libecc by ANSSI (Ryad Benadjila, Arnaud Ebalard,
+    Jean-Pierre Flori, and contributors) under BSD-2-Clause OR GPL-2.0.
+    The source retains the original notices; generated packages do not carry
+    standalone license files.
+    Source: https://github.com/libecc/libecc/tree/4630ad05215a780504158d9fb5b5c4c9a2e8a1fc
 
   - The Zygisk public API header is derived from Magisk and is distributed
     under its original ISC terms. Copyright (c) 2022-2023 John "topjohnwu" Wu.

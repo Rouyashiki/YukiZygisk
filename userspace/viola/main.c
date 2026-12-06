@@ -14,7 +14,6 @@
 #include "module_loader.h"
 #include "recovery.h"
 #include "userspace/common/runtime_guard.h"
-#include "vendor/monocypher-ed25519.h"
 #include "viola.h"
 #include "viola_build.h"
 
@@ -206,7 +205,7 @@ static int load_package(struct package *package, const char *directory) {
 static int hash_fd_before(int fd, const struct viola_entry *entry,
                           int64_t deadline) {
   unsigned char chunk[16384], digest[64];
-  crypto_sha512_ctx hash;
+  struct viola_sha512_ctx hash;
   struct stat st;
   uint64_t offset = 0;
   if (fstat(fd, &st))
@@ -214,7 +213,7 @@ static int hash_fd_before(int fd, const struct viola_entry *entry,
   if (!S_ISREG(st.st_mode) || st.st_size < 0 ||
       (uint64_t)st.st_size != entry->size)
     return -EBADMSG;
-  crypto_sha512_init(&hash);
+  viola_sha512_init(&hash);
   while (offset < entry->size) {
     if (deadline >= 0) {
       int64_t now = monotonic_ms();
@@ -229,13 +228,13 @@ static int hash_fd_before(int fd, const struct viola_entry *entry,
       continue;
     if (count <= 0)
       return count < 0 ? -errno : -EIO;
-    crypto_sha512_update(&hash, chunk, (size_t)count);
+    viola_sha512_update(&hash, chunk, (size_t)count);
     offset += (size_t)count;
   }
-  crypto_sha512_final(&hash, digest);
+  viola_sha512_final(&hash, digest);
   if (fstat(fd, &st) || (uint64_t)st.st_size != entry->size)
     return -EBADMSG;
-  return crypto_verify64(digest, entry->sha512) ? -EBADMSG : 0;
+  return viola_verify64(digest, entry->sha512) ? -EBADMSG : 0;
 }
 
 static int hash_fd(int fd, const struct viola_entry *entry) {

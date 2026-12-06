@@ -6,7 +6,6 @@
  *
  * Author: Rouyashiki Developers
  */
-#include "vendor/monocypher-ed25519.h"
 #include "viola.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,14 +54,14 @@ int main(int argc, char **argv) {
     char relative[128];
     uint8_t buffer[16384], digest[64];
     uint64_t count = 0;
-    crypto_sha512_ctx hash;
+    struct viola_sha512_ctx hash;
     if (viola_entry_at(&view, i, &entry) ||
         viola_entry_path(&entry, relative, sizeof(relative)))
       return 1;
     FILE *file = package_file(argv[3], relative);
     if (!file)
       return 1;
-    crypto_sha512_init(&hash);
+    viola_sha512_init(&hash);
     size_t bytes;
     while ((bytes = fread(buffer, 1, sizeof(buffer), file))) {
       if (count > entry.size || bytes > entry.size - count) {
@@ -70,14 +69,14 @@ int main(int argc, char **argv) {
         return 1;
       }
       count += bytes;
-      crypto_sha512_update(&hash, buffer, bytes);
+      viola_sha512_update(&hash, buffer, bytes);
     }
     int failed = ferror(file);
     if (fclose(file))
       failed = 1;
-    crypto_sha512_final(&hash, digest);
+    viola_sha512_final(&hash, digest);
     if (failed || count != entry.size ||
-        crypto_verify64(digest, entry.sha512)) {
+        viola_verify64(digest, entry.sha512)) {
       fprintf(stderr, "viola-host: payload rejected: %s\n", relative);
       return 1;
     }

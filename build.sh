@@ -545,11 +545,13 @@ build_host_verifier() {
 	local compiler="${HOST_CC:-cc}"
 	need_cmd "$compiler"
 	mkdir -p "$OUT_DIR"
-	"$compiler" -std=c11 -O2 -I"$PROJECT_ROOT/shared/viola" -I"$VIOLA_CONTEXT" \
+	"$compiler" -std=c11 -O2 \
+		-I"$PROJECT_ROOT/shared/viola" \
+		-I"$PROJECT_ROOT/shared/viola/vendor/libecc/include" \
+		-I"$VIOLA_CONTEXT" \
 		"$PROJECT_ROOT/userspace/viola/host_verify.c" \
 		"$PROJECT_ROOT/shared/viola/viola.c" \
-		"$PROJECT_ROOT/shared/viola/vendor/monocypher.c" \
-		"$PROJECT_ROOT/shared/viola/vendor/monocypher-ed25519.c" \
+		"$PROJECT_ROOT/shared/viola/viola_libecc.c" \
 		-o "$OUT_DIR/viola-host"
 }
 

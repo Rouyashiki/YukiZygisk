@@ -380,10 +380,12 @@ function Build-ViolaHost {
 	$compiler = if ($env:VIOLA_HOST_CC) { $env:VIOLA_HOST_CC } else { 'clang' }
 	$verifier = Join-Path $script:OutDir 'viola-host.exe'
 	$shared = Join-Path $script:RepoRoot 'shared/viola'
-	$compileArguments = @('-std=c11', '-O2', '-D_CRT_SECURE_NO_WARNINGS', "-I$shared", "-I$script:ViolaContext",
+	$libeccInclude = Join-Path $shared 'vendor/libecc/include'
+	$compileArguments = @('-std=c11', '-O2', '-D_CRT_SECURE_NO_WARNINGS',
+		"-I$shared", "-I$libeccInclude", "-I$script:ViolaContext",
 		(Join-Path $script:RepoRoot 'userspace/viola/host_verify.c'),
-		(Join-Path $shared 'viola.c'), (Join-Path $shared 'vendor/monocypher.c'),
-		(Join-Path $shared 'vendor/monocypher-ed25519.c'), '-o', $verifier)
+		(Join-Path $shared 'viola.c'),
+		(Join-Path $shared 'viola_libecc.c'), '-o', $verifier)
 	Invoke-Native -FilePath $compiler -ArgumentList $compileArguments | Out-Host
 	return $verifier
 }

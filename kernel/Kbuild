@@ -16,8 +16,7 @@ yukizygisk-objs := \
 	core/control.o \
 	core/auth.o \
 	core/viola_shared.o \
-	core/viola_monocypher.o \
-	core/viola_ed25519.o \
+	core/viola_libecc.o \
 	host/runtime.o \
 	host/config_guard.o \
 	host/root_impl.o \
@@ -49,8 +48,7 @@ ccflags-y += -I$(src)
 VIOLA_BUILD_DIR ?= $(src)/../build/viola
 ccflags-y += -I$(src)/../shared/viola -I$(VIOLA_BUILD_DIR)
 CFLAGS_core/viola_shared.o += -std=gnu11
-CFLAGS_core/viola_monocypher.o += -std=gnu11 -DVIOLA_NO_ARGON2
-CFLAGS_core/viola_ed25519.o += -std=gnu11
+CFLAGS_core/viola_libecc.o += -std=gnu11 -Oz -I$(src)/../shared/viola/vendor/libecc/include -Wframe-larger-than=4800
 ifneq ($(strip $(VIOLA_KMI_ID)),)
 ccflags-y += -DVIOLA_KMI_ID=$(VIOLA_KMI_ID) -DVIOLA_BUILD_KMI=$(VIOLA_KMI_ID)
 endif

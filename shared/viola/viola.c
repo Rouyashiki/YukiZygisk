@@ -8,7 +8,7 @@
  * Author: Rouyashiki Developers
  */
 #include "viola.h"
-#include "vendor/monocypher-ed25519.h"
+#include "viola_crypto.h"
 #include <viola_build.h>
 
 typedef struct {
@@ -22,7 +22,7 @@ typedef struct {
 	const uint8_t *fingerprint;
 	const uint8_t *keyid;
 	unsigned seen_creation;
-	uint8_t raw[64];
+	uint8_t raw[VIOLA_P521_SIG_SIZE];
 } Signature;
 
 static int take(Cursor *c, size_t n, const uint8_t **p)
@@ -123,26 +123,25 @@ static int subpackets(Cursor sub, int hashed, Signature *sig)
 	return 1;
 }
 
-static int legacy_mpi(Cursor *body, uint8_t out[32])
+static int p521_mpi(Cursor *body, uint8_t out[VIOLA_P521_COORD_SIZE])
 {
 	const uint8_t *p;
 	if (!take(body, 2, &p))
 		return 0;
 	unsigned bits = be16(p);
 	size_t n = (bits + 7u) / 8u;
-	if (!bits || bits > 256 || !take(body, n, &p))
+	if (!bits || bits > 521 || !take(body, n, &p))
 		return 0;
 	unsigned topbits = 0;
 	for (unsigned v = p[0]; v; v >>= 1)
 		topbits++;
 	if (!topbits || (n - 1) * 8 + topbits != bits)
 		return 0;
-	/* RFC 9580 5.2.3.3.1: MPI bytes represent native octet strings.
-	 * MPI encoding strips leading zero octets. Restore them on the LEFT,
-	 * matching GnuPG g10/pkglue.c. Do NOT reverse R or S.
+	/* OpenPGP MPI strips leading zero octets; restore fixed 66-byte big-endian
+	 * scalars for NIST P-521 ECDSA verification.
 	 */
-	memset(out, 0, 32);
-	memcpy(out + 32 - n, p, n);
+	memset(out, 0, VIOLA_P521_COORD_SIZE);
+	memcpy(out + VIOLA_P521_COORD_SIZE - n, p, n);
 	return 1;
 }
 
@@ -153,7 +152,7 @@ static int parse_signature(const uint8_t *data, size_t size, Signature *sig)
 	if (!signature_packet(&outer, &body))
 		return 0;
 	sig->hashed = body.p;
-	if (!take(&body, 6, &p) || p[0] != 4 || p[1] != 0 || p[2] != 22 || p[3] != 10)
+	if (!take(&body, 6, &p) || p[0] != 4 || p[1] != 0 || p[2] != 19 || p[3] != 10)
 		return 0;
 	size_t n = be16(p + 4);
 	if (!take(&body, n, &p))
@@ -174,8 +173,8 @@ static int parse_signature(const uint8_t *data, size_t size, Signature *sig)
 		return 0;
 	if (sig->fingerprint && sig->keyid && memcmp(sig->fingerprint + 12, sig->keyid, 8))
 		return 0;
-	if (!take(&body, 2, &sig->hash_prefix) || !legacy_mpi(&body, sig->raw) ||
-	    !legacy_mpi(&body, sig->raw + 32) || body.n)
+	if (!take(&body, 2, &sig->hash_prefix) || !p521_mpi(&body, sig->raw) ||
+	    !p521_mpi(&body, sig->raw + VIOLA_P521_COORD_SIZE) || body.n)
 		return 0;
 	return 1;
 }
@@ -339,11 +338,11 @@ int viola_check_identity(const struct viola_manifest_view *view)
 int viola_manifest_verify(const void *data, size_t size, const void *signature,
 			  size_t signature_size, struct viola_manifest_view *out)
 {
-	static const uint8_t public_key[32] = VIOLA_PUBLIC_KEY_BYTES;
+	static const uint8_t public_key[VIOLA_P521_PUBKEY_SIZE] = VIOLA_PUBLIC_KEY_BYTES;
 	static const uint8_t fingerprint[20] = VIOLA_SIGNER_FINGERPRINT_BYTES;
 	struct viola_manifest_view view;
 	Signature sig = {0};
-	crypto_sha512_ctx ctx;
+	struct viola_sha512_ctx ctx;
 	uint8_t digest[64], trailer[6];
 	uint32_t n;
 	int result;
@@ -360,9 +359,9 @@ int viola_manifest_verify(const void *data, size_t size, const void *signature,
 	    !parse_signature(signature, signature_size, &sig) || !sig.fingerprint ||
 	    memcmp(sig.fingerprint, fingerprint, sizeof(fingerprint)))
 		return VIOLA_ERR_SIGNATURE;
-	crypto_sha512_init(&ctx);
-	crypto_sha512_update(&ctx, data, size);
-	crypto_sha512_update(&ctx, sig.hashed, sig.hashed_size);
+	viola_sha512_init(&ctx);
+	viola_sha512_update(&ctx, data, size);
+	viola_sha512_update(&ctx, sig.hashed, sig.hashed_size);
 	n = (uint32_t)sig.hashed_size;
 	trailer[0] = 4;
 	trailer[1] = 255;
@@ -370,10 +369,11 @@ int viola_manifest_verify(const void *data, size_t size, const void *signature,
 	trailer[3] = (uint8_t)(n >> 16);
 	trailer[4] = (uint8_t)(n >> 8);
 	trailer[5] = (uint8_t)n;
-	crypto_sha512_update(&ctx, trailer, sizeof(trailer));
-	crypto_sha512_final(&ctx, digest);
+	viola_sha512_update(&ctx, trailer, sizeof(trailer));
+	viola_sha512_final(&ctx, digest);
 	if (memcmp(digest, sig.hash_prefix, 2) ||
-	    crypto_ed25519_check(sig.raw, public_key, digest, sizeof(digest)))
+	    viola_p521_verify(public_key, sig.raw, data, size, sig.hashed, sig.hashed_size, trailer,
+			      sizeof(trailer)))
 		return VIOLA_ERR_SIGNATURE;
 	*out = view;
 	return VIOLA_OK;
@@ -401,9 +401,12 @@ int viola_manifest_find(const struct viola_manifest_view *view, uint16_t role, u
 
 int viola_hash(uint8_t out[VIOLA_DIGEST_SIZE], const void *data, size_t size)
 {
+	struct viola_sha512_ctx ctx;
 	if (!out || (!data && size))
 		return VIOLA_ERR_ARGUMENT;
-	crypto_sha512(out, data, size);
+	viola_sha512_init(&ctx);
+	viola_sha512_update(&ctx, data, size);
+	viola_sha512_final(&ctx, out);
 	return VIOLA_OK;
 }
 
@@ -415,7 +418,7 @@ int viola_check_payload(const struct viola_entry *entry, const void *data, size_
 	if (entry->size != size)
 		return VIOLA_ERR_PAYLOAD;
 	viola_hash(digest, data, size);
-	return crypto_verify64(digest, entry->sha512) ? VIOLA_ERR_PAYLOAD : VIOLA_OK;
+	return viola_verify64(digest, entry->sha512) ? VIOLA_ERR_PAYLOAD : VIOLA_OK;
 }
 
 int viola_entry_path(const struct viola_entry *entry, char *out, size_t capacity)

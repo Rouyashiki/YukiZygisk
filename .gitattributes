@@ -1,2 +1,3 @@
 # Auto detect text files and keep working-tree files on LF across platforms.
 * text=auto eol=lf
+shared/viola/vendor/libecc/** -whitespace

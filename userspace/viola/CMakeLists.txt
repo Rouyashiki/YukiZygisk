@@ -7,9 +7,10 @@
 set(VIOLA_SHARED "${CMAKE_SOURCE_DIR}/shared/viola")
 add_library(viola_crypto STATIC
   "${VIOLA_SHARED}/viola.c"
-  "${VIOLA_SHARED}/vendor/monocypher.c"
-  "${VIOLA_SHARED}/vendor/monocypher-ed25519.c")
-target_include_directories(viola_crypto PUBLIC "${VIOLA_SHARED}" "${VIOLA_BUILD_DIR}")
+  "${VIOLA_SHARED}/viola_libecc.c")
+target_include_directories(viola_crypto
+  PUBLIC "${VIOLA_SHARED}" "${VIOLA_BUILD_DIR}"
+  PRIVATE "${VIOLA_SHARED}/vendor/libecc/include")
 target_compile_features(viola_crypto PUBLIC c_std_11)
 target_compile_options(viola_crypto PRIVATE -Os -ffunction-sections -fdata-sections)
 
