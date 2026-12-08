@@ -766,13 +766,12 @@ static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)
 	ret = yz_call_avtab_alloc(dst, max(src->nel, 1U));
 	if (ret)
 		goto free_policy;
+	if (!src->nel)
+		return policy;
+
 	ret = yz_call_avtab_alloc(&scratch, 1);
 	if (ret)
 		goto free_table;
-	if (!scratch.nslot || !scratch.htable) {
-		ret = -EINVAL;
-		goto free_scratch;
-	}
 	same_layout = src->nslot == dst->nslot && src->mask == dst->mask;
 
 	for (i = 0; i < src->nslot; i++) {
@@ -781,62 +780,44 @@ static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)
 		if (!(i & 63))
 			cond_resched();
 		for (node = src->htable[i]; node; node = node->next) {
-			bool same_triple;
+			struct avtab_node **link = NULL;
+			u32 slot;
 
 			if ((node->key.specified & AVTAB_XPERMS) &&
 			    !node->datum.u.xperms) {
 				ret = -EINVAL;
 				goto free_scratch;
 			}
-			same_triple = prev &&
-				      prev->key.source_type ==
-					  node->key.source_type &&
-				      prev->key.target_type ==
-					  node->key.target_type &&
-				      prev->key.target_class ==
-					  node->key.target_class;
-			/* Clone via an empty kernel-allocated scratch table so
-			 * we never rely on avtab_hash(key, 0) == 0, while
-			 * keeping same-layout copies O(N) and preserving
-			 * sibling order across rehashes. */
-			if (same_layout || same_triple) {
-				struct avtab_node *copy =
-					yz_call_avtab_insert_nonunique(
-						&scratch, &node->key,
-						&node->datum);
+			/* Rehash distinct triples in dst. When the insertion
+			 * point is known, append in source order so equal
+			 * xperms keep their relative order. */
+			if (same_layout ||
+			    (prev &&
+			     prev->key.source_type == node->key.source_type &&
+			     prev->key.target_type == node->key.target_type &&
+			     prev->key.target_class == node->key.target_class))
+				link = prev ? &prev->next : &dst->htable[i];
 
-				if (!copy) {
-					ret = -ENOMEM;
-					goto free_scratch;
-				}
-				if (scratch.nslot == 1) {
-					scratch.htable[0] = NULL;
-				} else if (scratch.nslot == 2) {
-					scratch.htable[0] = NULL;
-					scratch.htable[1] = NULL;
-				} else {
-					memset(scratch.htable, 0,
-					       scratch.nslot *
-						   sizeof(*scratch.htable));
-				}
-				scratch.nel = 0;
-				if (prev) {
-					copy->next = prev->next;
-					prev->next = copy;
-				} else {
-					copy->next = NULL;
-					dst->htable[i] = copy;
-				}
-				dst->nel++;
-				prev = copy;
-			} else {
-				prev = yz_call_avtab_insert_nonunique(
-					dst, &node->key, &node->datum);
-				if (!prev) {
-					ret = -ENOMEM;
-					goto free_scratch;
+			prev = yz_call_avtab_insert_nonunique(link ? &scratch : dst,
+							      &node->key, &node->datum);
+			if (!prev) {
+				ret = -ENOMEM;
+				goto free_scratch;
+			}
+			if (!link)
+				continue;
+
+			/* The one-rule scratch table owns only this clone. */
+			for (slot = 0; slot < scratch.nslot; slot++) {
+				if (scratch.htable[slot] == prev) {
+					scratch.htable[slot] = NULL;
+					break;
 				}
 			}
+			scratch.nel = 0;
+			prev->next = *link;
+			*link = prev;
+			dst->nel++;
 		}
 	}
 	yz_call_avtab_destroy(&scratch);
