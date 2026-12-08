@@ -1381,6 +1381,13 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         str(root / 'userspace/zygisk/daemon/crash_monitor.cpp'),
         '-Wl,--wrap=flock', '-Wl,--wrap=fsync', '-o', str(replay))
     run(str(replay))
+    catalog_binary = build / 'catalog_test'
+    run(compiler, *flags, '-I' + str(build),
+        str(root / 'userspace/zygisk/tests/catalog_test.cpp'),
+        str(root / 'userspace/zygisk/daemon/catalog.cpp'),
+        str(root / 'userspace/zygisk/daemon/crash_monitor.cpp'),
+        '-o', str(catalog_binary))
+    run(str(catalog_binary))
     fixture = os.environ.get('YZ_TOMBSTONE_FIXTURE')
     if fixture:
         run(str(replay), fixture)
