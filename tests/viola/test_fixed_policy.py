@@ -26,6 +26,7 @@ class FixedPolicyTests(unittest.TestCase):
         fixture = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/mman.h>
 #define VM_WRITE 2
@@ -86,6 +87,7 @@ int main(void) {
 #include <assert.h>
 #include <errno.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,6 +100,7 @@ struct notifier_block { int unused; };
 #define NOTIFY_DONE 0
 static int yz_policy_changed(struct notifier_block *, unsigned long, void *);
 #define READ_ONCE(v) (v)
+#define BUILD_BUG_ON(cond) _Static_assert(!(cond), #cond)
 #define WRITE_ONCE(v, x) ((v) = (x))
 #define smp_load_acquire(p) (*(p))
 #define smp_store_release(p, v) (*(p) = (v))
@@ -426,3 +429,206 @@ int main(void) {
             self.assertIn('{ "domain", "yukizygisk_file", "file", "execute" },', rules)
             self.assertIn('{ "domain", "$daemon", "unix_stream_socket", "setopt" },', rules)
             self.assertIn('"allow domain domain process execmem",', native.read_text())
+
+    def test_boot_record_validation_and_boot_id(self):
+        root = Path(__file__).resolve().parents[2]
+        state = (root / 'kernel/feature/fixed_policy.c').read_text()
+        self.assertIn('#define YZ_POLICY_PRIMARY "/data/adb/yukizygisk/policy/boot"', state)
+        self.assertNotIn('/dev/yukizygisk-policy', state)
+
+        def function(source, signature):
+            start = source.index(signature)
+            return source[start:source.index('\n}', start) + 2] + '\n'
+
+        fixture = r'''
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "kernel/uapi/fixed_policy.h"
+
+typedef uint32_t u32;
+typedef uid_t kuid_t;
+struct cred { int unused; };
+struct inode { mode_t i_mode; kuid_t i_uid; nlink_t i_nlink; off_t i_size; };
+struct file { int fd; struct inode inode; };
+
+#define GLOBAL_ROOT_UID ((kuid_t)0)
+#define uid_eq(a, b) ((a) == (b))
+#define READ_ONCE(v) (v)
+#define BUILD_BUG_ON(cond) _Static_assert(!(cond), #cond)
+#define smp_store_release(p, v) (*(p) = (v))
+#define mutex_lock(p) assert((*(p))++ == 0)
+#define mutex_unlock(p) assert((*(p))-- == 1)
+#define IS_ERR(p) ((uintptr_t)(p) >= (uintptr_t)-4095)
+#define PTR_ERR(p) ((int)(intptr_t)(p))
+#define ERR_PTR(e) ((void *)(intptr_t)(e))
+#define file_inode(f) (&(f)->inode)
+#define i_size_read(i) ((i)->i_size)
+
+static const char *test_boot_path;
+static const char *test_boot_id_path;
+static uid_t forced_uid;
+static unsigned temp_selections;
+static int yz_fixed_lock;
+static struct yz_fixed_policy_config yz_fixed_config;
+static struct yz_fixed_policy_status yz_fixed_status = { .version = YZ_FIXED_POLICY_VERSION };
+static bool yz_fixed_latched;
+
+#define YZ_POLICY_PRIMARY test_boot_path
+#define YZ_BOOT_ID_PATH test_boot_id_path
+static const struct cred *yz_host_override_creds(void) { return NULL; }
+static void yz_host_revert_creds(const struct cred *saved) { (void)saved; }
+static void yz_host_policy_select_temporary(void) { ++temp_selections; }
+
+static struct file *yz_policy_open(const char *path) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    struct stat st;
+    struct file *f;
+    if (fd < 0)
+        return ERR_PTR(-errno);
+    if (fstat(fd, &st) != 0) {
+        int err = -errno;
+        close(fd);
+        return ERR_PTR(err);
+    }
+    f = calloc(1, sizeof(*f));
+    assert(f);
+    f->fd = fd;
+    f->inode.i_mode = st.st_mode;
+    f->inode.i_uid = forced_uid;
+    f->inode.i_nlink = st.st_nlink;
+    f->inode.i_size = st.st_size;
+    return f;
+}
+
+static ssize_t yz_policy_read(struct file *f, void *buf, size_t count, loff_t *pos) {
+    ssize_t n = pread(f->fd, buf, count, *pos);
+    if (n < 0)
+        return -errno;
+    *pos += n;
+    return n;
+}
+
+static void yz_policy_close(struct file *f) {
+    close(f->fd);
+    free(f);
+}
+'''
+        for sig in ('static bool yz_fixed_valid_boot_id(',
+                    'static bool yz_fixed_valid_header_boot_id(',
+                    'static int yz_fixed_read_boot_id(',
+                    'static int yz_fixed_read_config(',
+                    'int yz_fixed_policy_latch('):
+            fixture += function(state, sig)
+
+        fixture += r'''
+static void write_file(const char *path, const void *data, size_t len, mode_t mode) {
+    int fd;
+    (void)unlink(path);
+    fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    assert(fd >= 0);
+    assert(fchmod(fd, mode) == 0);
+    assert(write(fd, data, len) == (ssize_t)len);
+    close(fd);
+}
+
+static void reset_latch(void) {
+    memset(&yz_fixed_config, 0, sizeof(yz_fixed_config));
+    memset(&yz_fixed_status, 0, sizeof(yz_fixed_status));
+    yz_fixed_status.version = YZ_FIXED_POLICY_VERSION;
+    yz_fixed_latched = false;
+}
+
+int main(int argc, char **argv) {
+    char boot_file[512], link_file[512], id_file[512];
+    struct yz_fixed_policy_boot_record rec;
+    const char *id_a = "00112233-4455-4677-8899-aabbccddeeff\n";
+    const char *id_b = "ffeeddcc-bbaa-4998-8776-554433221100\n";
+
+    assert(argc == 2);
+    snprintf(boot_file, sizeof(boot_file), "%s/boot", argv[1]);
+    snprintf(link_file, sizeof(link_file), "%s/boot.link", argv[1]);
+    snprintf(id_file, sizeof(id_file), "%s/boot_id", argv[1]);
+    test_boot_path = boot_file;
+    test_boot_id_path = id_file;
+
+    write_file(id_file, id_a, strlen(id_a), 0444);
+    assert(yz_fixed_policy_latch() == -ENOENT && !yz_fixed_latched);
+
+    memset(&rec, 0, sizeof(rec));
+    rec.header.magic = YZ_FIXED_BOOT_MAGIC;
+    rec.header.version = YZ_FIXED_POLICY_VERSION;
+    strcpy(rec.header.boot_id, "00112233-4455-4677-8899-aabbccddeeff");
+    rec.config.version = YZ_FIXED_POLICY_VERSION;
+    rec.config.enabled = 0;
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+
+    assert(yz_fixed_policy_latch() == 0 && yz_fixed_latched);
+    assert(!yz_fixed_status.requested && yz_fixed_status.initialized == 1 && temp_selections == 1);
+
+    /* A full kernel reboot rotates boot_id; stale persisted record must fail closed. */
+    reset_latch();
+    write_file(id_file, id_b, strlen(id_b), 0444);
+    assert(yz_fixed_policy_latch() == -ESTALE && !yz_fixed_latched);
+
+    /* Matching new boot_id with enabled=1 latches fixed mode. */
+    reset_latch();
+    strcpy(rec.header.boot_id, "ffeeddcc-bbaa-4998-8776-554433221100");
+    rec.config.enabled = 1;
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+    assert(yz_fixed_policy_latch() == 0 && yz_fixed_latched && yz_fixed_status.requested == 1);
+
+    /* Reject extra hard links, group-writable modes, non-root owners, and bad headers. */
+    reset_latch();
+    assert(link(boot_file, link_file) == 0);
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+    assert(unlink(link_file) == 0);
+
+    reset_latch();
+    write_file(boot_file, &rec, sizeof(rec), 0620);
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+
+    reset_latch();
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+    forced_uid = 1000;
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+    forced_uid = 0;
+
+    reset_latch();
+    rec.header.magic = 0;
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+
+    reset_latch();
+    rec.header.magic = YZ_FIXED_BOOT_MAGIC;
+    strcpy(rec.header.boot_id, "..");
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+
+    reset_latch();
+    memset(rec.header.boot_id, 0, sizeof(rec.header.boot_id));
+    strcpy(rec.header.boot_id, "ffeeddcc-bbaa-4998-8776-554433221100");
+    rec.header.boot_id[YZ_FIXED_BOOT_ID_MAX - 1] = 'X';
+    write_file(boot_file, &rec, sizeof(rec), 0600);
+    assert(yz_fixed_policy_latch() == -EINVAL && !yz_fixed_latched);
+
+    reset_latch();
+    write_file(id_file, "\n", 1, 0444);
+    assert(yz_fixed_policy_latch() == -EIO && !yz_fixed_latched);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / 'boot-record'
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Werror',
+                            '-I', str(root), '-x', 'c', '-', '-o', str(binary)],
+                           input=fixture, text=True, check=True)
+            subprocess.run([str(binary), work], check=True)

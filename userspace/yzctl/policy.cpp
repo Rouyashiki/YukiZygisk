@@ -212,35 +212,83 @@ bool sync_staged_rules(const std::string &approved) {
          write_module_rules(kStagedModule, approved, true);
 }
 
-bool valid_boot_record() {
-  ScopedFd fd(open(kBoot, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+bool valid_boot_record(const std::string &boot_id, bool *stale_boot = nullptr) {
+  if (stale_boot)
+    *stale_boot = false;
+  ScopedFd dir(yukizygisk::fixed_policy::open_policy_directory(
+      directory_of(kBoot), false));
+  if (dir.get() < 0)
+    return false;
+  const std::string leaf = yukizygisk::fixed_policy::leaf_name(kBoot);
+  ScopedFd fd(openat(dir.get(), leaf.c_str(),
+                     O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
   struct stat st{};
   if (fd.get() < 0 || fstat(fd.get(), &st) != 0)
     return false;
-  yz_fixed_policy_config record{};
+  yz_fixed_policy_boot_record record{};
   if (!S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 0022) ||
-      st.st_size != sizeof(record)) {
+      st.st_nlink != 1 || st.st_size != sizeof(record)) {
     errno = EINVAL;
     return false;
   }
-  ssize_t n;
-  do {
-    n = read(fd.get(), &record, sizeof(record));
-  } while (n < 0 && errno == EINTR);
-  if (n < 0)
+  char *dst = reinterpret_cast<char *>(&record);
+  size_t total = 0;
+  while (total < sizeof(record)) {
+    const ssize_t n = read(fd.get(), dst + total, sizeof(record) - total);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0)
+      return false;
+    if (n == 0)
+      break;
+    total += static_cast<size_t>(n);
+  }
+  struct stat after{};
+  if (fstat(fd.get(), &after) != 0)
     return false;
-  if (n != sizeof(record) || record.version != YZ_FIXED_POLICY_VERSION ||
-      record.enabled > 1 || record.reserved ||
-      record.count > YZ_FIXED_DOMAIN_MAX) {
+  if (total != sizeof(record) || !S_ISREG(after.st_mode) ||
+      after.st_uid != 0 || (after.st_mode & 0022) || after.st_nlink != 1 ||
+      after.st_size != sizeof(record) ||
+      record.header.magic != YZ_FIXED_BOOT_MAGIC ||
+      record.header.version != YZ_FIXED_POLICY_VERSION ||
+      !yukizygisk::fixed_policy::valid_header_boot_id(record.header.boot_id) ||
+      record.config.version != YZ_FIXED_POLICY_VERSION ||
+      record.config.enabled > 1 || record.config.reserved ||
+      record.config.count > YZ_FIXED_DOMAIN_MAX) {
     errno = EINVAL;
     return false;
   }
-  for (uint32_t i = 0; i < record.count; ++i) {
-    const auto &name = record.domains[i];
+  for (uint32_t i = 0; i < record.config.count; ++i) {
+    const auto &name = record.config.domains[i];
     if (!memchr(name, '\0', sizeof(name)) || !domain_name(name)) {
       errno = EINVAL;
       return false;
     }
+  }
+  if (boot_id != record.header.boot_id) {
+    if (stale_boot)
+      *stale_boot = true;
+    errno = ESTALE;
+    return false;
+  }
+  return true;
+}
+
+bool retire_stale_boot_state(const std::string &boot_id) {
+  using yukizygisk::fixed_policy::leaf_name;
+  using yukizygisk::fixed_policy::open_policy_directory;
+  using yukizygisk::fixed_policy::retire_stale_reboot_required;
+  using yukizygisk::settings::detail::unlink_optional;
+  if (!retire_stale_reboot_required(boot_id))
+    return false;
+  ScopedFd dir(open_policy_directory(directory_of(kBoot), false));
+  if (dir.get() < 0)
+    return errno == ENOENT;
+  bool stale_boot = false;
+  if (!valid_boot_record(boot_id, &stale_boot) && stale_boot) {
+    if (!unlink_optional(dir.get(), leaf_name(kBoot).c_str()) ||
+        fsync(dir.get()) != 0)
+      return false;
   }
   return true;
 }
@@ -296,6 +344,10 @@ bool reconcile_published_rules(json::Value *settings, const std::string &origina
 
 bool prepare_boot_locked() {
   using namespace yukizygisk::settings::detail;
+  std::string boot_id;
+  if (!yukizygisk::fixed_policy::current_boot_id(&boot_id) ||
+      !retire_stale_boot_state(boot_id))
+    return false;
   json::Value config;
   if (!record_rule_scan())
     return false;
@@ -320,14 +372,14 @@ bool prepare_boot_locked() {
   if (!reconcile_published_rules(&config, original, &pending) ||
       !retire_unsafe_staged_rule())
     return false;
-  if (valid_boot_record())
+  if (valid_boot_record(boot_id))
     return true;
   if (errno != ENOENT)
     return false;
   if (pending)
     config["fixed_sepolicy"] = false;
-  return yukizygisk::fixed_policy::write_boot_once(kBoot, config) ||
-         (errno == EEXIST && valid_boot_record());
+  return yukizygisk::fixed_policy::write_boot_once(kBoot, config, boot_id) ||
+         (errno == EEXIST && valid_boot_record(boot_id));
 }
 
 } // namespace

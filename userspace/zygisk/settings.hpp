@@ -258,10 +258,62 @@ inline bool read_rule_snapshot(const std::string &path, std::string *rules) {
 inline bool mark_removed_rules(std::string_view loaded, std::string_view next) {
   if (policy_rules::keeps_all_rules(loaded, next))
     return true;
-  ScopedFd marker(open(fixed_policy::kRebootRequired,
-                       O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
-                       0600));
-  return marker.get() >= 0 || errno == EEXIST;
+  return fixed_policy::mark_reboot_required();
+}
+
+inline bool read_scan_snapshot(std::string *rules, bool *trusted = nullptr) {
+  if (trusted)
+    *trusted = false;
+  std::string current;
+  if (!fixed_policy::current_boot_id(&current))
+    return false;
+  ScopedFd dir(fixed_policy::open_policy_directory(
+      directory_of(fixed_policy::kRuleScan), false));
+  if (dir.get() < 0)
+    return false;
+  const std::string leaf = fixed_policy::leaf_name(fixed_policy::kRuleScan);
+  struct stat st{};
+  if (fstatat(dir.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+    return false;
+  std::string raw;
+  constexpr size_t kMaxScanBytes = YZ_FIXED_BOOT_ID_MAX + 1 + kMaxRules;
+  if (!S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+      !crash::read_bounded_at(dir.get(), leaf.c_str(), kMaxScanBytes, &raw,
+                              crash::FileSource::RootPrivate, &st)) {
+    *rules = policy_rules::kUnknownRules;
+    return true;
+  }
+  const auto newline = raw.find('\n');
+  if (newline == std::string::npos) {
+    *rules = policy_rules::kUnknownRules;
+    return true;
+  }
+  const std::string_view saved_boot(raw.data(), newline);
+  if (!fixed_policy::valid_boot_id(saved_boot)) {
+    *rules = policy_rules::kUnknownRules;
+    return true;
+  }
+  if (saved_boot != current) {
+    errno = ENOENT;
+    return false;
+  }
+  if (trusted)
+    *trusted = true;
+  *rules = raw.substr(newline + 1);
+  return true;
+}
+
+inline bool write_scan_snapshot(const std::string &live) {
+  std::string current;
+  if (!fixed_policy::current_boot_id(&current))
+    return false;
+  std::string payload;
+  payload.reserve(current.size() + 1 + live.size());
+  payload.append(current);
+  payload.push_back('\n');
+  payload.append(live);
+  return fixed_policy::write_policy_file(fixed_policy::kRuleScan,
+                                         payload.data(), payload.size(), false);
 }
 
 // Each boot-script pass follows a host scan. Record a withdrawal before
@@ -270,15 +322,23 @@ inline bool record_rule_scan() {
   std::string live, loaded;
   if (!read_rule_snapshot(kRules, &live) && errno != ENOENT)
     return false;
-  if (read_rule_snapshot(fixed_policy::kRuleScan, &loaded)) {
+  bool trusted = false;
+  if (read_scan_snapshot(&loaded, &trusted)) {
     if (!mark_removed_rules(loaded, live))
       return false;
-    if (loaded == live)
+    if (trusted && loaded == live)
       return true;
   } else if (errno != ENOENT) {
     return false;
   }
-  return write_text_atomic(fixed_policy::kRuleScan, live);
+  return write_scan_snapshot(live);
+}
+
+inline bool mark_removed_from_scan(std::string_view next) {
+  std::string rules;
+  if (!read_scan_snapshot(&rules))
+    return errno == ENOENT;
+  return mark_removed_rules(rules, next);
 }
 
 inline bool mark_removed_from_file(const std::string &path,
@@ -293,7 +353,7 @@ inline bool record_rule_withdrawal(std::string_view next = {},
                                    const std::string &previous = kRules) {
   // The host can read the published file before our scan callback gets to run.
   // Either the last scan or the outgoing file can contain a live grant.
-  return mark_removed_from_file(fixed_policy::kRuleScan, next) &&
+  return mark_removed_from_scan(next) &&
          mark_removed_from_file(previous, next);
 }
 
@@ -598,7 +658,7 @@ inline bool finish_policy_update(int dir, const PolicyUpdate *requested = nullpt
          renameat(rule_dir, kNextRules, rule_dir, "sepolicy.rule") != 0))
       return false;
     if (published) {
-      if (!mark_removed_from_file(fixed_policy::kRuleScan, recovered_rules) ||
+      if (!mark_removed_from_scan(recovered_rules) ||
           (previous_evidence &&
            !mark_removed_from_file(directory_of(kRules) + "/" +
                                        previous_evidence,
@@ -644,6 +704,7 @@ inline bool finish_policy_update(int dir, const PolicyUpdate *requested = nullpt
   if ((rule_dir >= 0 && fsync(rule_dir) != 0) || fsync(dir) != 0 ||
       (consistent &&
        !write_module_rules(kStagedModule, recovered_rules, true)) ||
+      !fixed_policy::retire_stale_reboot_required() ||
       !unlink_optional(dir, journal) || fsync(dir) != 0 ||
       !remove_policy_candidates(dir, rule_dir))
     return false;
@@ -673,8 +734,8 @@ inline bool persist_policy_update(const std::string *updated_config,
     return unlink_optional(fd, kNextConfig) &&
            linkat(fd, "yzconfig.json", fd, kNextConfig, 0) == 0;
   };
-  // The host can scan the outgoing rules before our boot callback. Only /dev
-  // carries that evidence across readers in the same boot.
+  // The host can scan the outgoing rules before our boot callback; persist
+  // the boot-scoped scan snapshot so every reader in this boot observes it.
   if (!unlink_optional(rule_dir, kRuleSwitch) ||
       !unlink_optional(rule_dir, kPreviousRules) || !stage_config() ||
       !write_text_atomic(directory_of(kRules) + "/" + kNextRules, rules) ||
@@ -718,13 +779,17 @@ inline bool read_locked(const std::string &path, json::Value *root,
   std::string local;
   auto &original = source ? *source : local;
   const auto result = read_once(path, root, &original);
-  if (result == ReadResult::Ready || result == ReadResult::Error)
-    return result == ReadResult::Ready;
+  if (result == ReadResult::Ready)
+    return !policy_config || fixed_policy::retire_stale_reboot_required();
+  if (result == ReadResult::Error)
+    return false;
   if (result == ReadResult::Rewrite)
     return write_repaired_config(path, *root, original) &&
+           (!policy_config || fixed_policy::retire_stale_reboot_required()) &&
            (!source || read_once(path, root, source) == ReadResult::Ready);
   if (policy_config)
     return repair_policy_config(dir.get(), result, root, original) &&
+           fixed_policy::retire_stale_reboot_required() &&
            (!source || read_once(path, root, source) == ReadResult::Ready);
   return result == ReadResult::Missing ||
          write_repaired_config(path, *root, original);

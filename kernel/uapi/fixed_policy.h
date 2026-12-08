@@ -6,6 +6,8 @@
 #define YZ_FIXED_POLICY_VERSION 1
 #define YZ_FIXED_DOMAIN_MAX 32
 #define YZ_FIXED_NAME_MAX 64
+#define YZ_FIXED_BOOT_MAGIC 0x50425a59U /* YZBP */
+#define YZ_FIXED_BOOT_ID_MAX 64
 #define YZ_FIXED_FILE_TYPE "yukizygisk_file"
 #define YZ_FIXED_FILE_CONTEXT "u:object_r:" YZ_FIXED_FILE_TYPE ":s0"
 
@@ -15,6 +17,17 @@ struct yz_fixed_policy_config {
 	__u32 count;
 	__u32 reserved;
 	char domains[YZ_FIXED_DOMAIN_MAX][YZ_FIXED_NAME_MAX];
+};
+
+struct yz_fixed_policy_boot_header {
+	__u32 magic;
+	__u32 version;
+	char boot_id[YZ_FIXED_BOOT_ID_MAX];
+};
+
+struct yz_fixed_policy_boot_record {
+	struct yz_fixed_policy_boot_header header;
+	struct yz_fixed_policy_config config;
 };
 
 struct yz_fixed_policy_status {

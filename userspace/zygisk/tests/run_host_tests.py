@@ -135,6 +135,16 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
     guard_header.write_text((root / 'userspace/zygisk/late_load.hpp').read_text().replace(
         '/dev/yukizygisk-late-load', str(activation)))
     config = build / 'config/yzconfig.json'
+    policy_dir = config.parent / 'policy'
+    boot = policy_dir / 'boot'
+    reboot_required = policy_dir / 'reboot-required'
+    boot_id_file = build / 'kernel-boot-id'
+    boot_sequence = 0
+
+    def current_boot_id():
+        return f'00112233-4455-4677-8899-{boot_sequence:012x}'
+
+    boot_id_file.write_text(current_boot_id() + '\n')
     module = build / 'modules/yukizygisk'
     module.mkdir(parents=True)
     incoming = build / 'modules_update/yukizygisk'
@@ -143,13 +153,12 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         settings.read_text().replace('/data/adb/yukizygisk', str(config.parent))
         .replace('/data/adb/modules/yukizygisk', str(module))
         .replace('/data/adb/modules_update/yukizygisk', str(incoming)))
-    dev = build / 'dev'
-    dev.mkdir()
-    boot = dev / 'policy.boot'
-    reboot_required = dev / 'policy.reboot-required'
     fixed_policy = settings.with_name('fixed_policy.hpp')
-    (guard_header.parent / fixed_policy.name).write_text(fixed_policy.read_text().replace(
-        '/dev/yukizygisk-policy.', str(dev / 'policy.')))
+    assert '/dev/' not in fixed_policy.read_text()
+    (guard_header.parent / fixed_policy.name).write_text(
+        fixed_policy.read_text()
+        .replace('/data/adb/yukizygisk', str(config.parent))
+        .replace('/proc/sys/kernel/random/boot_id', str(boot_id_file)))
     cli_sources = build / 'yzctl-src'
     shutil.copytree(root / 'userspace/yzctl', cli_sources)
     for source in (*cli_sources.glob('*.cpp'), *cli_sources.glob('*.hpp')):
@@ -212,18 +221,35 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
         return result
 
+    BOOT_HEADER_SIZE = 72
+    BOOT_MAGIC = 0x50425a59
+
+    def unpack_boot(data):
+        assert len(data) > BOOT_HEADER_SIZE
+        magic, header_ver, raw_id = struct.unpack_from('=II64s', data, 0)
+        assert magic == BOOT_MAGIC and header_ver == 1
+        recorded_id = raw_id.split(b'\x00', 1)[0].decode()
+        assert recorded_id == current_boot_id()
+        return data[BOOT_HEADER_SIZE:]
+
+    def boot_enabled(path=boot):
+        payload = unpack_boot(path.read_bytes())
+        return struct.unpack_from('=II', payload)[1]
+
     def full_reboot():
-        for marker in dev.iterdir():
-            marker.unlink()
+        global boot_sequence
+        boot_sequence += 1
+        boot_id_file.write_text(current_boot_id() + '\n')
 
     for extra in ('--help', 'unexpected'):
         cli_run('policy-boot', extra, code=2)
-        assert not list(dev.iterdir()) and not config.parent.exists()
+        assert not config.parent.exists()
+    policy_dir.mkdir(parents=True)
     os.mkfifo(boot, 0o600)
     cli_run('policy-boot', code=1)
     boot.unlink()
     cli_run('policy-boot')
-    original = boot.read_bytes()
+    original = unpack_boot(boot.read_bytes())
     config.parent.mkdir(exist_ok=True)
     rules = module / 'sepolicy.rule'
     # An unreadable configuration cannot authorize an unsafe staged rule, even
@@ -267,7 +293,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         recovered = json.loads(cli_run('config', 'get').stdout)
         assert not recovered['fixed_sepolicy'] and config.read_text() == baseline
         assert not rules.exists() and not unsafe.exists()
-        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock')}
+        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock'), policy_dir}
         cli_run('config', 'set', 'fixed_sepolicy', 'false')
         full_reboot()
         cli_run('policy-boot')
@@ -295,14 +321,14 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
     incoming.rmdir()
     os.link(rules, backup)
     cli_run('policy-boot', rule_lookup='before-link', code=1)
-    assert backup.read_text() == approved_rules and boot.read_bytes() == original
+    assert backup.read_text() == approved_rules and unpack_boot(boot.read_bytes()) == original
     backup.unlink()
     upgrade = module.with_suffix('.upgrade')
     upgrade.mkdir()
     (upgrade / rules.name).write_text(approved_rules)
     cli_run('policy-boot', rule_lookup='before-upgrade', code=1)
     old_module = module.with_suffix('.old')
-    assert not rules.samefile(old_module / rules.name) and boot.read_bytes() == original
+    assert not rules.samefile(old_module / rules.name) and unpack_boot(boot.read_bytes()) == original
     cli_run('policy-boot')
     shutil.rmtree(old_module)
     # The host scans the module directory before any boot hook. Restoring the
@@ -368,7 +394,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         incoming.rename(module)
         full_reboot()
         cli_run('policy-boot')
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 1 and not reboot_required.exists()
+        assert boot_enabled() == 1 and not reboot_required.exists()
         assert config.read_bytes() == preference and rules.read_text() == approved_rules
         old_module.rename(incoming)
 
@@ -396,7 +422,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             cli_run('policy-boot', stop_before_retire=True, code=75)
             assert config.with_suffix('.json.commit.v2').exists() and not boot.exists()
         cli_run('policy-boot')
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 1
+        assert boot_enabled() == 1
         assert not any(journal.exists() for journal in journals)
         assert json.loads(cli_run('config', 'get').stdout)['denylist_mode'] == 2
         assert rules.read_text() == approved_rules and staged_rules.read_bytes() == rules.read_bytes()
@@ -468,7 +494,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         keep = generation in ('matching', 'rules-only', 'pending')
         assert json.loads(cli_run('config', 'get').stdout) == {**saved, 'fixed_sepolicy': keep}
         assert rules.exists() == keep and not intent.exists() and not next_config.exists()
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == (keep and generation != 'pending')
+        assert boot_enabled() == (keep and generation != 'pending')
         incoming.mkdir()
         cli_run('config', 'set', 'fixed_sepolicy', 'true', 'denylist_mode', '0',
                 control='policy-ready')
@@ -558,10 +584,11 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
     cli_run('config', 'set', 'fixed_sepolicy', 'false')
     full_reboot()
     cli_run('policy-boot')
+    boot_snapshot = boot.read_bytes()
     cli_run('config', 'set', 'fixed_sepolicy', 'true', control='policy-ready')
     config.write_text('{"fixed_sepolicy":true}')
     cli_run('policy-boot')
-    assert boot.read_bytes() == original
+    assert boot.read_bytes() == boot_snapshot and unpack_boot(boot_snapshot) == original
     config.chmod(0o664)
     rules.write_text('old fixed grant\n')
     before = (config.read_bytes(), rules.read_bytes())
@@ -659,7 +686,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             config.write_text(damaged)
         cli_run(*command)
         recovered = json.loads(config.read_text())
-        assert not recovered['fixed_sepolicy'] and not rules.exists() and boot.read_bytes() == original
+        assert not recovered['fixed_sepolicy'] and not rules.exists() and unpack_boot(boot.read_bytes()) == original
         assert not reboot_required.exists()  # A comment grants no permissions.
         if damaged and 'custom' in damaged:
             assert recovered['custom'] == 9
@@ -692,17 +719,19 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         full_reboot()
         config.write_text('{}')
         cli_run('policy-boot')
+        boot_snapshot = boot.read_bytes()
+        assert unpack_boot(boot_snapshot) == original
         rules.write_text(approved_rules)
         config.write_text('{"fixed_sepolicy":true}')
         cli_run('policy-boot')
-        assert boot.read_bytes() == original and not reboot_required.exists()
+        assert boot.read_bytes() == boot_snapshot and not reboot_required.exists()
         if remove_before_disable:
             rules.unlink()
             cli_run('policy-boot')  # An empty rescan cannot undo the earlier grants.
         cli_run('config', 'set', 'fixed_sepolicy', 'false')
         assert reboot_required.is_file() and not rules.exists()
         cli_run('policy-boot')
-        assert reboot_required.is_file() and boot.read_bytes() == original
+        assert reboot_required.is_file() and boot.read_bytes() == boot_snapshot
 
     # The host scans the live rule before policy-boot or an earlier config repair.
     for damaged, first_command in ((None, ('policy-boot',)), ('{', ('config', 'get')),
@@ -714,20 +743,45 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             config.write_text(damaged)
         rules.write_text('previously loaded rules\n')
         if first_command == ('config', 'get'):
-            dev.rmdir()
+            policy_dir.chmod(0o777)
             cli_run(*first_command, code=1)
             assert rules.read_text() == 'previously loaded rules\n' and config.read_text() == damaged
-            dev.mkdir()
+            policy_dir.chmod(0o700)
         cli_run(*first_command)
         assert reboot_required.is_file() and not rules.exists()
         cli_run('policy-boot')
+        boot_snapshot = boot.read_bytes()
         cli_run('policy-boot')  # Soft reboot retains the notice and the selected mode.
-        assert boot.read_bytes() == original and reboot_required.is_file()
+        assert boot.read_bytes() == boot_snapshot and unpack_boot(boot_snapshot) == original and reboot_required.is_file()
         assert not json.loads(config.read_text())['fixed_sepolicy']
         full_reboot()
+        # Before policy-boot runs on the new boot, stale persisted reboot-required must already report inactive.
+        assert reboot_required.is_file()
+        assert not json.loads(cli_run('status', '--json', code=1).stdout)['policy']['reboot_required']
+        # A corrupted marker must fail closed instead of silently clearing the warning.
+        reboot_required.write_text('not a valid boot id\n')
+        assert json.loads(cli_run('status', '--json', code=1).stdout)['policy']['reboot_required']
+        saved_boot_id = boot_id_file.read_text()
+        reboot_required.write_text(saved_boot_id)
+        reboot_required.chmod(0o600)
+        boot_id_file.write_text('\n')
+        assert json.loads(cli_run('status', '--json', code=1).stdout)['policy']['reboot_required']
+        reboot_required.unlink()
+        assert not json.loads(cli_run('status', '--json', code=1).stdout)['policy']['reboot_required']
+        boot_id_file.write_text(saved_boot_id)
+        scan = policy_dir / 'scan'
+        scan.write_text('1')
+        scan.chmod(0o644)
+        rules.write_text('untrusted rules\n')
+        rules.chmod(0o644)
+        cli_run('policy-boot')
+        assert reboot_required.is_file() and not rules.exists()
+        assert (scan.stat().st_mode & 0o777) == 0o600 and scan.read_text().startswith(saved_boot_id)
+        full_reboot()
+        reboot_required.unlink()
         rules.touch()  # A published empty withdrawal grants nothing.
         cli_run('policy-boot')
-        assert boot.read_bytes() == original and not reboot_required.exists()
+        assert unpack_boot(boot.read_bytes()) == original and not reboot_required.exists()
 
     # Stop the actual writer with a durable intent but before its rules rename.
     for replaced in (False, True):
@@ -765,7 +819,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         if entry == 'published-writable':
             rules.with_suffix('.rule.switch').replace(rules)
             rules.chmod(0o664)
-        # Losing /dev state must not prevent recovery of the on-disk intent.
+        # Rotating boot_id across a full reboot must not prevent recovery of the on-disk intent.
         full_reboot()
         cli_run('policy-boot')
         recovered = json.loads(cli_run('config', 'get').stdout)
@@ -775,7 +829,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         assert not list(config.parent.glob('yzconfig.json.commit*'))
         assert not list(module.glob('sepolicy.rule.*'))
         cli_run('policy-boot')
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 0
+        assert boot_enabled() == 0
 
     # Recover on either side of the rules rename, including older and damaged journals.
     for phase in ('prepared', 'published', 'committed', 'replaced-rules',
@@ -823,7 +877,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         # A roll-forward with the old rule pinned can prove that a grant was removed.
         assert reboot_required.is_file() == (not valid or phase in ('published', 'committed'))
         cli_run('policy-boot')
-        _, enabled = struct.unpack_from('=II', boot.read_bytes())
+        enabled = boot_enabled()
         assert enabled == int(valid)
 
     # An in-place restore keeps the inode. Pending config/rules must not
@@ -880,7 +934,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             assert os.strerror(errno.ESTALE) in result.stderr
         assert (rules.stat().st_ino, rules.read_bytes(), config.read_bytes()) == previous
         cli_run('policy-boot')
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == int(clean)
+        assert boot_enabled() == int(clean)
         assert json.loads(config.read_text()) == {**restored, 'fixed_sepolicy': clean}
         assert rules.exists() == clean and reboot_required.exists() != clean
         cli_run('policy-boot')
@@ -918,7 +972,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
                 cli_run('policy-install', 'ksu')
             cli_run('policy-boot')
             assert config.read_bytes() == preference and reboot_required.exists()
-            deferred = boot.read_bytes()
+            deferred = unpack_boot(boot.read_bytes())
             assert struct.unpack_from('=II', deferred)[1] == 0
             inert = rules.read_text()
             assert inert and all(line.startswith('#') for line in inert.splitlines())
@@ -927,15 +981,16 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             assert rules.read_text() == inert and config.read_bytes() == preference
             full_reboot()
             cli_run('policy-boot')
-            assert boot.read_bytes() == deferred and not reboot_required.exists()
+            deferred_boot = boot.read_bytes()
+            assert unpack_boot(deferred_boot) == deferred and not reboot_required.exists()
             cli_run('policy-refresh', control='policy-ready')
             assert config.read_bytes() == preference and 'allow domain ' in rules.read_text()
             assert (' memfd_file ' in rules.read_text()) != was_present
             cli_run('policy-boot')
-            assert boot.read_bytes() == deferred
+            assert boot.read_bytes() == deferred_boot
             full_reboot()
             cli_run('policy-boot')
-            assert struct.unpack_from('=II', boot.read_bytes())[1] == 1
+            assert boot_enabled() == 1
     memfd.unlink(missing_ok=True)
     incoming.mkdir()
     for retired in ('test_daemon',):
@@ -948,13 +1003,13 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         assert not boot.exists() and rules.read_bytes() == approved
         context_node.touch()
         cli_run('policy-boot', reject_context=retired)
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 0 and reboot_required.exists()
+        assert boot_enabled() == 0 and reboot_required.exists()
         assert config.read_bytes() == preference and staged.read_bytes() == rules.read_bytes()
         assert rules.read_text() == '# YukiZygisk fixed policy pending revalidation\n'
         full_reboot()
         staged.write_bytes(approved)
         cli_run('policy-boot', reject_context=retired)
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 0 and not reboot_required.exists()
+        assert boot_enabled() == 0 and not reboot_required.exists()
         assert staged.read_bytes() == rules.read_bytes()
         staged.write_bytes(approved)
         cli_run('policy-refresh', control='policy-ready', reject_context=retired, code=1)
@@ -963,8 +1018,9 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         assert rules.read_bytes() == staged.read_bytes() == approved
     staged.unlink()
     incoming.rmdir()
-    boot.write_bytes(bytes(len(original)))
+    boot.write_bytes(bytes(BOOT_HEADER_SIZE + len(original)))
     cli_run('policy-boot', code=1)
+    boot.unlink()
     full_reboot()
     config.write_text('{')
     rules.write_text('rules loaded before deferred activation\n')
@@ -1105,8 +1161,8 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         if install:
             pending.rename(activation / 'active')
         subprocess.run(late_script, check=True, timeout=10, env=late_env)
-        scan = dev / 'policy.scan'
-        assert scan.read_bytes() == rules.read_bytes()
+        scan = policy_dir / 'scan'
+        assert scan.read_bytes() == (current_boot_id() + '\n').encode() + rules.read_bytes()
         cli_run('config', 'set', 'fixed_sepolicy', 'false', code=75,
                 control='policy-ready', stop_before_publish=True)
         assert json.loads(cli_run('config', 'get').stdout)['fixed_sepolicy']
@@ -1156,14 +1212,14 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         assert json.loads(cli_run('config', 'get').stdout) == candidate
         assert (config.stat().st_ino, rules.stat().st_ino, rules.read_bytes()) == installed
         assert config.with_suffix('.json.lock').stat().st_size == 0 and not reboot_required.exists()
-        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock')}
+        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock'), policy_dir}
         assert set(module.iterdir()) == {rules}
     cli_run('config', 'set', 'fixed_sepolicy', 'false')
     assert json.loads(cli_run('config', 'get').stdout) == {**candidate, 'fixed_sepolicy': False}
     assert config.stat().st_size <= limit and not rules.exists() and reboot_required.exists()
     full_reboot()
     cli_run('policy-boot')
-    assert not reboot_required.exists() and struct.unpack_from('=II', boot.read_bytes())[1] == 0
+    assert not reboot_required.exists() and boot_enabled() == 0
     cli_run('config', 'set', 'fixed_sepolicy', 'true', control='policy-ready')
 
     # Older writers could leave an oversized intent on either side of the
@@ -1201,7 +1257,7 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
             assert config.read_bytes() == old_config
             assert (rules.stat().st_ino, rules.read_bytes()) == old_rules
         assert reboot_required.exists() == (phase != 'prepared')
-        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock')}
+        assert set(config.parent.iterdir()) == {config, config.with_suffix('.json.lock'), policy_dir}
         assert set(module.iterdir()) == ({rules} if rules.exists() else set())
 
     # Reformatting an opaque array alone may exceed the limit. Disabling
@@ -1233,17 +1289,17 @@ with tempfile.TemporaryDirectory(prefix='yz-host-tests-', dir=Path.home()) as te
         config.write_bytes(original_bytes)
         backup = config.with_name('yzconfig.json.oversized' + (f'.{index}' if index else ''))
         if index == 2:
-            hidden_dev = dev.rename(build / 'unavailable-dev')
+            policy_dir.chmod(0o777)
             cli_run(*command, code=1)
             assert backup.samefile(config) and rules.exists()
-            hidden_dev.rename(dev)
+            policy_dir.chmod(0o700)
         result = cli_run(*command)
         assert str(backup) in result.stderr and backup.read_bytes() == original_bytes
         assert not backup.samefile(config)
         assert not rules.exists() and reboot_required.exists()
         assert json.loads(cli_run('config', 'get').stdout) == defaults
         cli_run('policy-boot')
-        assert struct.unpack_from('=II', boot.read_bytes())[1] == 0
+        assert boot_enabled() == 0
         assert len(list(config.parent.glob('yzconfig.json.oversized*'))) == index + 1
         assert not list(config.parent.glob('yzconfig.json.commit*'))
     config.write_bytes(original_bytes)

@@ -8,6 +8,9 @@
 # Author: Rouyashiki Developers
 
 rm -f /data/adb/service.d/.yz_cleanup.sh
+if [ ! -L /data/adb/yukizygisk ] && [ ! -L /data/adb/yukizygisk/policy ]; then
+	rm -rf /data/adb/yukizygisk/policy
+fi
 
 case "${KSU:-false}:${APATCH:-false}" in
 true:false) YZ_CTL_LINK=/data/adb/ksu/bin/yzctl ;;

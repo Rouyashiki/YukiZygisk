@@ -1,3 +1,4 @@
+#include <linux/build_bug.h>
 #include <linux/cred.h>
 #include <linux/err.h>
 #include <linux/fs.h>
@@ -15,7 +16,8 @@
 	yz_file_open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0)
 #define yz_policy_read yz_kernel_read
 #define yz_policy_close(file) yz_file_close(file, NULL)
-#define YZ_POLICY_PRIMARY "/dev/yukizygisk-policy.boot"
+#define YZ_POLICY_PRIMARY "/data/adb/yukizygisk/policy/boot"
+#define YZ_BOOT_ID_PATH "/proc/sys/kernel/random/boot_id"
 
 static DEFINE_MUTEX(yz_fixed_lock);
 static DEFINE_SPINLOCK(yz_fixed_missing_lock);
@@ -26,16 +28,94 @@ static struct yz_fixed_policy_status yz_fixed_status = {
 static bool yz_fixed_latched;
 static int yz_fixed_primary_error;
 
+static bool yz_fixed_valid_boot_id(const char *id, size_t len)
+{
+	size_t i;
+
+	if (!len || len >= YZ_FIXED_BOOT_ID_MAX)
+		return false;
+	if ((len == 1 && id[0] == '.') ||
+	    (len == 2 && id[0] == '.' && id[1] == '.'))
+		return false;
+	for (i = 0; i < len; i++) {
+		char c = id[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+		      c == '.'))
+			return false;
+	}
+	return true;
+}
+
+static bool yz_fixed_valid_header_boot_id(const char id[YZ_FIXED_BOOT_ID_MAX])
+{
+	size_t len = strnlen(id, YZ_FIXED_BOOT_ID_MAX);
+	size_t i;
+
+	if (!yz_fixed_valid_boot_id(id, len))
+		return false;
+	for (i = len; i < YZ_FIXED_BOOT_ID_MAX; i++) {
+		if (id[i] != '\0')
+			return false;
+	}
+	return true;
+}
+
+static int yz_fixed_read_boot_id(char buf[YZ_FIXED_BOOT_ID_MAX])
+{
+	char raw[YZ_FIXED_BOOT_ID_MAX + 4];
+	struct file *file;
+	loff_t pos = 0;
+	ssize_t size;
+	size_t start = 0;
+	size_t end;
+	size_t len;
+
+	file = yz_policy_open(YZ_BOOT_ID_PATH);
+	if (IS_ERR(file))
+		return PTR_ERR(file);
+	size = yz_policy_read(file, raw, sizeof(raw), &pos);
+	yz_policy_close(file);
+	if (size < 0)
+		return size;
+	if (!size || size == sizeof(raw))
+		return -EIO;
+	end = size;
+	while (start < end && (raw[start] == ' ' || raw[start] == '\t' ||
+			       raw[start] == '\r' || raw[start] == '\n'))
+		start++;
+	while (end > start && (raw[end - 1] == ' ' || raw[end - 1] == '\t' ||
+			       raw[end - 1] == '\r' || raw[end - 1] == '\n'))
+		end--;
+	len = end - start;
+	if (!yz_fixed_valid_boot_id(raw + start, len))
+		return -EIO;
+	memcpy(buf, raw + start, len);
+	buf[len] = '\0';
+	return 0;
+}
+
 static int yz_fixed_read_config(void)
 {
+	struct yz_fixed_policy_boot_header header;
+	char boot_id[YZ_FIXED_BOOT_ID_MAX];
 	const struct cred *saved;
 	struct file *file;
+	struct inode *inode;
 	loff_t pos = 0;
 	ssize_t size;
 	u32 i;
 	int ret = 0;
 
+	BUILD_BUG_ON(offsetof(struct yz_fixed_policy_boot_record, config) !=
+		     sizeof(header));
+
 	saved = yz_host_override_creds();
+
+	ret = yz_fixed_read_boot_id(boot_id);
+	if (ret)
+		goto out;
 
 	file = yz_policy_open(YZ_POLICY_PRIMARY);
 #ifdef YZ_POLICY_SECONDARY
@@ -46,24 +126,40 @@ static int yz_fixed_read_config(void)
 		ret = PTR_ERR(file);
 		goto out;
 	}
-	if (!S_ISREG(file_inode(file)->i_mode) ||
-	    !uid_eq(file_inode(file)->i_uid, GLOBAL_ROOT_UID) ||
-	    (file_inode(file)->i_mode & 0022) ||
-	    i_size_read(file_inode(file)) != sizeof(yz_fixed_config)) {
+	inode = file_inode(file);
+	if (!S_ISREG(inode->i_mode) || !uid_eq(inode->i_uid, GLOBAL_ROOT_UID) ||
+	    (inode->i_mode & 0022) || READ_ONCE(inode->i_nlink) != 1 ||
+	    i_size_read(inode) != sizeof(struct yz_fixed_policy_boot_record)) {
 		ret = -EINVAL;
+		goto close;
+	}
+	size = yz_policy_read(file, &header, sizeof(header), &pos);
+	if (size != sizeof(header)) {
+		ret = size < 0 ? size : -EIO;
+		goto close;
+	}
+	if (header.magic != YZ_FIXED_BOOT_MAGIC ||
+	    header.version != YZ_FIXED_POLICY_VERSION ||
+	    !yz_fixed_valid_header_boot_id(header.boot_id)) {
+		ret = -EINVAL;
+		goto close;
+	}
+	if (strcmp(header.boot_id, boot_id)) {
+		ret = -ESTALE;
 		goto close;
 	}
 	size = yz_policy_read(file, &yz_fixed_config, sizeof(yz_fixed_config),
 			      &pos);
 	if (size != sizeof(yz_fixed_config)) {
 		ret = size < 0 ? size : -EIO;
-		goto close;
+		goto reset;
 	}
-	if (yz_fixed_config.version != YZ_FIXED_POLICY_VERSION ||
+	if (READ_ONCE(inode->i_nlink) != 1 ||
+	    yz_fixed_config.version != YZ_FIXED_POLICY_VERSION ||
 	    yz_fixed_config.enabled > 1 || yz_fixed_config.reserved ||
 	    yz_fixed_config.count > YZ_FIXED_DOMAIN_MAX) {
 		ret = -EINVAL;
-		goto close;
+		goto reset;
 	}
 	for (i = 0; i < yz_fixed_config.count; i++) {
 		const char *name = yz_fixed_config.domains[i];
@@ -72,7 +168,7 @@ static int yz_fixed_read_config(void)
 
 		if (!len || len == YZ_FIXED_NAME_MAX || !strcmp(name, "self")) {
 			ret = -EINVAL;
-			goto close;
+			goto reset;
 		}
 		for (j = 0; j < len; j++) {
 			if (!((name[j] >= 'a' && name[j] <= 'z') ||
@@ -80,10 +176,13 @@ static int yz_fixed_read_config(void)
 			      (j && name[j] >= '0' && name[j] <= '9') ||
 			      name[j] == '_')) {
 				ret = -EINVAL;
-				goto close;
+				goto reset;
 			}
 		}
 	}
+	goto close;
+reset:
+	memset(&yz_fixed_config, 0, sizeof(yz_fixed_config));
 close:
 	yz_policy_close(file);
 out:
