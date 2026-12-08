@@ -1,9 +1,6 @@
 [submodule "userspace/viola/third_party/lkmloader"]
 	path = userspace/viola/third_party/lkmloader
 	url = https://github.com/Rouyashiki/lkmloader.git
-[submodule "userspace/zygisk/third_party/yukiplt"]
-	path = userspace/zygisk/third_party/yukiplt
-	url = https://github.com/Rouyashiki/YukiPLT.git
-[submodule "userspace/zygisk/third_party/yukilinker"]
-	path = userspace/zygisk/third_party/yukilinker
-	url = https://github.com/Rouyashiki/YukiLinker.git
+[submodule "userspace/zygisk/third_party/yukiconnector"]
+	path = userspace/zygisk/third_party/yukiconnector
+	url = https://github.com/Rouyashiki/YukiConnector.git

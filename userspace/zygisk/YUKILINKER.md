@@ -2,9 +2,11 @@
 
 The standalone runtime ports the SDK integration from
 [`Rouyashiki/YukiSU@55bda3ee`](https://github.com/Rouyashiki/YukiSU/commit/55bda3eee71ed46ab70f24c785712b8285915527).
-The SDK submodule is pinned to `a479258e5eaa4574187c5e99d86974c9ecc366ce`.
-Each ordinary and native Core compiles its own SDK runtime through
-`yukilinker_add_runtime_sources`; the temporary first stage is
+The YukiLinker SDK is integrated via the pinned `YukiConnector` submodule
+(`de3712346be612e96dd1f94f86683f5f792dd4b7` under
+`third_party/yukiconnector/third_party/yukilinker`).
+Each ordinary and native Core links its own private static SDK runtime through
+`YukiConnector::yukiconnector`; the temporary first stage is
 `libyloader64.so` or `libyloader32.so`.
 
 ## Module ownership
@@ -23,10 +25,12 @@ Core drains and revokes that service before handoff; module-originated Bionic
 libdl calls remain available after the loader is released.
 
 Library records retain failed or incomplete operations. Callback execution
-and private-image Hook leases prevent premature unloading. SDK and YukiPLT
-fork coordination remains part of the Core dispatcher. Core retirement drains
-hooks, modules and thread state, runs ELF finalizers, releases dependencies
-and returns through an external continuation before unmapping.
+and private-image Hook leases prevent premature unloading. `YukiConnector`'s
+borrowed-linker `Runtime` multiplexes private-image observer notifications,
+tracks zero-copy private PHDR views, and drives ordered `YukiIhook`, `YukiPLT`
+and `YukiLinker` fork coordination through the Core dispatcher. Core retirement
+drains hooks, modules and thread state, runs ELF finalizers, releases
+dependencies and returns through an external continuation before unmapping.
 
 ## Exit registration
 
@@ -52,7 +56,7 @@ report batch completion and elapsed time, not an observed cleared-entry count.
 PRIVATE finalizers, resident TLS/hook leases, SYSTEM fallback and normal exit
 retain their existing lifetime rules.
 
-See the SDK [lifetime contract](third_party/yukilinker/docs/lifecycle.md) and
+See the SDK [lifetime contract](third_party/yukiconnector/third_party/yukilinker/docs/lifecycle.md) and
 [the native regression fixtures](tests/native_bionic/README.md).
 
 ## Standalone package boundaries

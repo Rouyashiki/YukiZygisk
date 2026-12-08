@@ -10,8 +10,9 @@
 #include "plt_lifecycle.hpp"
 #include "process_maps.hpp"
 #include "userspace/zygisk/endpoint.hpp"
-#include <yukiplt.hpp>
+#include <yukiconnector.hpp>
 
+#include "connector_runtime.hpp"
 #include "core_bindings.hpp"
 #include "exit_cleanup.hpp"
 #include "hook.hpp"
@@ -1449,9 +1450,9 @@ uint32_t zygisk_snapshot_process_flags(int uid) {
     return 0;
   }
   const uint64_t owner = static_cast<uint32_t>(getpid());
-  g_process_flags.store(
-      (owner << 32) | (flags & ~zygiskd::kInternalProcessFlagsMask),
-      std::memory_order_release);
+  g_process_flags.store((owner << 32) |
+                            (flags & ~zygiskd::kInternalProcessFlagsMask),
+                        std::memory_order_release);
   g_clean_webview_zygote_pid.store(
       (flags & zygiskd::kCleanWebviewZygote) ? getpid() : 0,
       std::memory_order_release);
@@ -1476,7 +1477,8 @@ int zygisk_inject_decision(int uid) {
 }
 
 bool zygisk_modules_force_denylist_unmount() {
-  constexpr uint32_t kBit = 1u << static_cast<int>(zygisk::FORCE_DENYLIST_UNMOUNT);
+  constexpr uint32_t kBit = 1u
+                            << static_cast<int>(zygisk::FORCE_DENYLIST_UNMOUNT);
   for (const auto &m : g_modules) {
     if ((m.option & kBit) != 0)
       return true;
@@ -1570,7 +1572,7 @@ void zygisk_self_destruct(JNIEnv *env, bool /*isolated*/) {
       yukizygisk::plt_lifecycle::Operation operation(
           yukizygisk::plt_lifecycle::Access::Retire);
       if (!operation || yukizygisk::plt_lifecycle::recovery_pending() ||
-          !yukizygisk::plt_lifecycle::shutdown())
+          !zygisk_inline_hooks_idle() || !yukizygisk::plt_lifecycle::shutdown())
         return;
       operation.seal();
       g_core_retiring = true;
@@ -1586,8 +1588,7 @@ void zygisk_self_destruct(JNIEnv *env, bool /*isolated*/) {
       if (!zygisk_release_hook_storage())
         return;
       std::vector<Module>().swap(g_modules);
-      const auto trimmed = yukiplt_c_trim_idle_storage();
-      if (trimmed.code != YUKIPLT_C_SUCCESS)
+      if (!yukizygisk::connector::trim_idle_storage())
         return;
     }
     g_cur = nullptr;

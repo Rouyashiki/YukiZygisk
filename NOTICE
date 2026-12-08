@@ -57,22 +57,32 @@ Third-party components
 
   - The Zygisk public API header is derived from Magisk and is distributed
     under its original ISC terms. Copyright (c) 2022-2023 John "topjohnwu" Wu.
-  - YukiPLT is distributed under Apache-2.0.
+  - YukiConnector is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the submodule
-    userspace/zygisk/third_party/yukiplt.
-    Source: https://github.com/Rouyashiki/YukiPLT/tree/f8988f3730cc93ba8121d0e0a3873f320dda7497
+    userspace/zygisk/third_party/yukiconnector.
+    Source: https://github.com/Rouyashiki/YukiConnector/tree/34371a2f025b3aaa194ed949f94b49f43c2467a0
+  - YukiPLT is distributed under Apache-2.0.
+    Copyright 2026 Rouyashiki <https://rouyashiki.org>.
+    Its source and LICENSE are pinned in the nested submodule
+    userspace/zygisk/third_party/yukiconnector/third_party/yukiplt.
+    Source: https://github.com/Rouyashiki/YukiPLT/tree/192e93119f14a52a7d28065834c8cddd6af01217
+  - YukiIhook is distributed under Apache-2.0.
+    Copyright 2026 Rouyashiki <https://rouyashiki.org>.
+    Its source and LICENSE are pinned in the nested submodule
+    userspace/zygisk/third_party/yukiconnector/third_party/yukiihook.
+    Source: https://github.com/Rouyashiki/YukiIhook/tree/114046fadc59148b9b8e3be20b4b4933e9432e5b
   - YukiLinker is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
-    Its source, LICENSE and NOTICE are pinned in the submodule
-    userspace/zygisk/third_party/yukilinker.
-    Source: https://github.com/Rouyashiki/YukiLinker/tree/a479258e5eaa4574187c5e99d86974c9ecc366ce
+    Its source, LICENSE and NOTICE are pinned in the nested submodule
+    userspace/zygisk/third_party/yukiconnector/third_party/yukilinker.
+    Source: https://github.com/Rouyashiki/YukiLinker/tree/de3712346be612e96dd1f94f86683f5f792dd4b7
   - XZ Embedded is by Lasse Collin and Igor Pavlov and has been placed in the
     public domain by its authors.
   - The AArch64 TLSDESC resolver assembly includes work from the Android Open
     Source Project under its original BSD license. Copyright (c) 2019 The
     Android Open Source Project. The complete notice is retained in
-    userspace/zygisk/third_party/yukilinker/src/arch/arm64/tlsdesc.S.
+    userspace/zygisk/third_party/yukiconnector/third_party/yukilinker/src/arch/arm64/tlsdesc.S.
   - The WebUI bridge and static frontend structure are adapted from
     KOWX712/ksu-webui-demo under the MIT License. Copyright (c) 2025 KOWX712.
     The license is retained in webui/LICENSE in the source tree; generated

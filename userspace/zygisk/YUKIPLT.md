@@ -1,6 +1,7 @@
 # YukiPLT integration
 
-Both the Zygote and native Core use the pinned YukiPLT submodule directly.
+Both the Zygote and native Core consume YukiPLT, YukiIhook and YukiLinker
+through the pinned `YukiConnector` submodule (`YukiConnector::yukiconnector`).
 Each Core owns a private static library and registry, built with the same NDK
 and static libc++. C++ objects and handles stay within their owning Core.
 The supported injection topology selects one Core per process.
@@ -37,8 +38,10 @@ Core operations use a common admission gate. Module callbacks and loader
 boundaries drain active operations and invalidate cached map permissions.
 Contention, recursive boundaries and timeouts reject unsafe dispatch.
 
-Managed Zygote and HyperOS forks use YukiPLT's HostDispatcher protocol, which
-drains library operations and coordinates the Core's private pthread keys.
+Managed Zygote and HyperOS forks use `YukiConnector`'s `Runtime` HostDispatcher
+protocol (`YukiIhook` -> `YukiPLT` -> `YukiLinker` on prepare, reversed on
+parent/child with automatic child observer rebinding), which drains library
+operations and coordinates the Core's private pthread keys.
 The child adopts its own process and thread identity, then captures permissions
 after Bionic's child callbacks. Only the resulting bounded window may use
 cached restoration; external callbacks close it. Ordinary restoration uses

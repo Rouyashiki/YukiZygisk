@@ -11,7 +11,7 @@
 
 #include "plt_lifecycle.hpp"
 #include "process_maps.hpp"
-#include <yukiplt.hpp>
+#include <yukiconnector.hpp>
 
 #include <jni.h>
 
@@ -36,8 +36,8 @@
 #include <vector>
 
 #include "art_method.hpp"
+#include "connector_runtime.hpp"
 #include "hook.hpp"
-#include "inline_hook.hpp"
 #include "log.hpp"
 
 namespace {
@@ -1158,10 +1158,9 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
            g_zygote_methods[kNativeZygoteInit].fnPtr)(env, clazz);
        if (g_zygote_pid != 0 && getpid() != g_zygote_pid) {
          const int decision = forked_decision(true, getuid());
-         const bool fallback =
-             g_mount_cleaned_pid != getpid() &&
-             (decision == 1 || decision == 2 ||
-              zygisk_modules_force_denylist_unmount());
+         const bool fallback = g_mount_cleaned_pid != getpid() &&
+                               (decision == 1 || decision == 2 ||
+                                zygisk_modules_force_denylist_unmount());
          finish_app_child(env, true, is_isolated(getuid()), fallback);
        }
      })},
@@ -1170,8 +1169,8 @@ std::array<JNINativeMethod, kZygoteMethodCount> g_zygote_methods = {{
 struct JniHookRecord {
   int owner = -1;
   void *method = nullptr;
-  yuki::ihook::Hook hook;
-  yuki::ihook::UnhookMode mode = yuki::ihook::UnhookMode::RestoreBytes;
+  yukiihook_c_hook *hook = nullptr;
+  uint32_t mode = YUKIIHOOK_C_UNHOOK_RESTORE_BYTES;
   jclass clazz = nullptr;
   std::string name;
   std::string signature;
@@ -1208,7 +1207,7 @@ bool reflected_is_native(JNIEnv *env, jobject method) {
 }
 
 void hook_jni_methods(JNIEnv *env, const char *clz, JNINativeMethod *methods,
-                      int count, yuki::ihook::UnhookMode mode, int owner,
+                      int count, uint32_t mode, int owner,
                       size_t first_entry = 0) {
   yukizygisk::plt_lifecycle::Operation operation;
   if (!operation) {
@@ -1286,10 +1285,9 @@ void hook_jni_methods(JNIEnv *env, const char *clz, JNINativeMethod *methods,
     record.mode = mode;
     record.original = orig;
     record.replacement = entry;
-    void *tramp = prefer_register
-                      ? nullptr
-                      : yuki::ihook::install(orig, m.fnPtr, &record.hook, false,
-                                             owner == -1);
+    void *tramp = prefer_register ? nullptr
+                                  : yukizygisk::connector::install_direct(
+                                        orig, m.fnPtr, &record.hook);
     if (tramp != nullptr) {
       g_jni_hooks.push_back(std::move(record));
       m.fnPtr = tramp;
@@ -1345,7 +1343,7 @@ bool restore_jni_hooks(JNIEnv *env, int owner) {
     }
     bool ok;
     if (record.clazz == nullptr) {
-      ok = yuki::ihook::uninstall(&record.hook, record.mode);
+      ok = yukizygisk::connector::uninstall_direct(&record.hook, record.mode);
     } else {
       void *current = yuki::art::native_entry(record.method);
       ok = env != nullptr &&
@@ -1449,10 +1447,10 @@ void hook_zygote_jni() {
         reinterpret_cast<void *>(g_orig_fork.load()));
   hook_jni_methods(env, kZygote, g_zygote_methods.data(),
                    static_cast<int>(kNativeZygoteInit),
-                   yuki::ihook::UnhookMode::DiscardCowPages, -1);
-  hook_jni_methods(
-      env, kZygoteInitClass, g_zygote_methods.data() + kNativeZygoteInit, 1,
-      yuki::ihook::UnhookMode::DiscardCowPages, -1, kNativeZygoteInit);
+                   YUKIIHOOK_C_UNHOOK_DISCARD_COW_PAGES, -1);
+  hook_jni_methods(env, kZygoteInitClass,
+                   g_zygote_methods.data() + kNativeZygoteInit, 1,
+                   YUKIIHOOK_C_UNHOOK_DISCARD_COW_PAGES, -1, kNativeZygoteInit);
   const bool fork_hooked = g_zygote_methods[kForkLegacy].fnPtr != nullptr ||
                            g_zygote_methods[kForkSysprop].fnPtr != nullptr ||
                            g_zygote_methods[kForkFifo].fnPtr != nullptr ||
@@ -1564,7 +1562,7 @@ bool zygisk_hook_bootstrap(const char *self_path) {
 
 void zygisk_hook_jni_methods(JNIEnv *env, const char *cls,
                              JNINativeMethod *methods, int n, int owner) {
-  hook_jni_methods(env, cls, methods, n, yuki::ihook::UnhookMode::RestoreBytes,
+  hook_jni_methods(env, cls, methods, n, YUKIIHOOK_C_UNHOOK_RESTORE_BYTES,
                    owner);
 }
 
@@ -1615,15 +1613,16 @@ CoreCleanupResult zygisk_self_unhook(JNIEnv *env) {
   return result;
 }
 
+bool zygisk_inline_hooks_idle() {
+  return g_jni_hooks.empty() &&
+         yukizygisk::connector::drain_and_check_idle(
+             yukizygisk::connector::single_threaded_process());
+}
+
 bool zygisk_release_hook_storage() {
-  if (!g_jni_hooks.empty() || !yuki::ihook::quiesce_idle() ||
-      g_art_handle.valid() || g_fork_handle.valid() ||
-      g_strdup_handle.valid() ||
+  if (!zygisk_inline_hooks_idle() || g_art_handle.valid() ||
+      g_fork_handle.valid() || g_strdup_handle.valid() ||
       g_plt_callbacks.load(std::memory_order_acquire) != 0)
-    return false;
-  if (yuki::ihook::single_threaded_process())
-    yuki::ihook::reclaim_quiescent_pools();
-  if (!yuki::ihook::pools_idle())
     return false;
   std::vector<JniHookRecord>().swap(g_jni_hooks);
   std::string().swap(g_runtime_image.path);
