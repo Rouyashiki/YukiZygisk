@@ -747,7 +747,9 @@ static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)
 {
 	struct avtab *src = &old->policydb.te_avtab;
 	struct selinux_policy *policy;
+	struct avtab scratch = {};
 	struct avtab *dst;
+	bool same_layout;
 	size_t len;
 	u32 i;
 	int ret;
@@ -764,6 +766,14 @@ static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)
 	ret = yz_call_avtab_alloc(dst, max(src->nel, 1U));
 	if (ret)
 		goto free_policy;
+	ret = yz_call_avtab_alloc(&scratch, 1);
+	if (ret)
+		goto free_table;
+	if (!scratch.nslot || !scratch.htable) {
+		ret = -EINVAL;
+		goto free_scratch;
+	}
+	same_layout = src->nslot == dst->nslot && src->mask == dst->mask;
 
 	for (i = 0; i < src->nslot; i++) {
 		struct avtab_node *prev = NULL, *node;
@@ -771,38 +781,69 @@ static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)
 		if (!(i & 63))
 			cond_resched();
 		for (node = src->htable[i]; node; node = node->next) {
-			struct avtab tail = {.nslot = 1};
-			struct avtab *table = dst;
+			bool same_triple;
 
 			if ((node->key.specified & AVTAB_XPERMS) &&
 			    !node->datum.u.xperms) {
 				ret = -EINVAL;
-				goto free_table;
+				goto free_scratch;
 			}
-			/* Rehash distinct triples when the bucket count
-			 * changes. Append siblings in source order, including
-			 * equal xperms. */
-			if (src->nslot == dst->nslot ||
-			    (prev &&
-			     prev->key.source_type == node->key.source_type &&
-			     prev->key.target_type == node->key.target_type &&
-			     prev->key.target_class ==
-				 node->key.target_class)) {
-				tail.htable =
-				    prev ? &prev->next : &dst->htable[i];
-				table = &tail;
+			same_triple = prev &&
+				      prev->key.source_type ==
+					  node->key.source_type &&
+				      prev->key.target_type ==
+					  node->key.target_type &&
+				      prev->key.target_class ==
+					  node->key.target_class;
+			/* Clone via an empty kernel-allocated scratch table so
+			 * we never rely on avtab_hash(key, 0) == 0, while
+			 * keeping same-layout copies O(N) and preserving
+			 * sibling order across rehashes. */
+			if (same_layout || same_triple) {
+				struct avtab_node *copy =
+					yz_call_avtab_insert_nonunique(
+						&scratch, &node->key,
+						&node->datum);
+
+				if (!copy) {
+					ret = -ENOMEM;
+					goto free_scratch;
+				}
+				if (scratch.nslot == 1) {
+					scratch.htable[0] = NULL;
+				} else if (scratch.nslot == 2) {
+					scratch.htable[0] = NULL;
+					scratch.htable[1] = NULL;
+				} else {
+					memset(scratch.htable, 0,
+					       scratch.nslot *
+						   sizeof(*scratch.htable));
+				}
+				scratch.nel = 0;
+				if (prev) {
+					copy->next = prev->next;
+					prev->next = copy;
+				} else {
+					copy->next = NULL;
+					dst->htable[i] = copy;
+				}
+				dst->nel++;
+				prev = copy;
+			} else {
+				prev = yz_call_avtab_insert_nonunique(
+					dst, &node->key, &node->datum);
+				if (!prev) {
+					ret = -ENOMEM;
+					goto free_scratch;
+				}
 			}
-			prev = yz_call_avtab_insert_nonunique(table, &node->key,
-							      &node->datum);
-			if (!prev) {
-				ret = -ENOMEM;
-				goto free_table;
-			}
-			dst->nel += tail.nel;
 		}
 	}
+	yz_call_avtab_destroy(&scratch);
 	return policy;
 
+free_scratch:
+	yz_call_avtab_destroy(&scratch);
 free_table:
 	yz_call_avtab_destroy(dst);
 free_policy:
