@@ -215,7 +215,7 @@ const mockApi = {
     return {
       id: "yukizygisk",
       name: "YukiZygisk",
-      version: "v0.5.1-10075",
+      version: "v0.6.0-10075",
       versionCode: "10075",
       author: "Rouyashiki Developers",
     };

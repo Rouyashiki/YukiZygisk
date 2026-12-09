@@ -1,6 +1,6 @@
 id=yukizygisk
 name=YukiZygisk
-version=v0.5.1
+version=v0.6.0
 versionCode=1
 author=Rouyashiki Developers
 description=Standalone kernel-level Zygisk
