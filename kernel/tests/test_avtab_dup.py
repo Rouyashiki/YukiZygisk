@@ -140,18 +140,29 @@ static int yz_call_policydb_write(struct policydb *db, struct policy_file *fp)
 
 static inline int avtab_hash(const struct avtab_key *keyp, u32 mask)
 {
+#if TEST_HASH64
+    uint64_t key = ((uint64_t)keyp->source_type << 32) |
+                   ((uint64_t)keyp->target_type << 16) | keyp->target_class;
+
+    assert(mask != 0);
+    return (key * UINT64_C(0x61c8864680b583eb)) >> (32 + __builtin_clz(mask));
+#else
     return (keyp->target_class + (keyp->target_type << 2) +
             (keyp->source_type << 9)) & mask;
+#endif
 }
 
 static int yz_call_avtab_alloc(struct avtab *h, u32 nrules)
 {
-    u32 nslot = forced_nslot ? forced_nslot : 1;
+    u32 nslot = TEST_MIN_SLOTS;
 
     ++alloc_calls;
     if (fail_alloc_at && alloc_calls == fail_alloc_at)
         return -ENOMEM;
-    if (!forced_nslot) {
+    /* A forced destination layout must not change a one-rule allocation. */
+    if (nrules > 1 && forced_nslot) {
+        nslot = forced_nslot;
+    } else {
         while (nslot < nrules && nslot < 1024)
             nslot <<= 1;
     }
@@ -275,26 +286,31 @@ static void add_xperm(struct avtab *tab, u16 s, u16 t, u16 c, u8 driver, u32 wor
 static void verify_bucket_order_and_siblings(const struct avtab *tab, u16 s, u16 t, u16 c,
                                              const u8 *expected_drivers, size_t count)
 {
-    int bucket = avtab_hash(&(struct avtab_key){s, t, c, AVTAB_ALLOWED}, tab->mask);
-    struct avtab_node *cur = tab->htable[bucket];
-    struct avtab_node *prev = NULL;
     size_t seen = 0;
+    u32 reachable = 0;
 
-    for (; cur; prev = cur, cur = cur->next) {
-        if (prev) {
-            assert(prev->key.source_type < cur->key.source_type ||
-                   (prev->key.source_type == cur->key.source_type &&
-                    (prev->key.target_type < cur->key.target_type ||
-                     (prev->key.target_type == cur->key.target_type &&
-                      prev->key.target_class <= cur->key.target_class))));
-        }
-        if (cur->key.source_type == s && cur->key.target_type == t &&
-            cur->key.target_class == c && (cur->key.specified & AVTAB_XPERMS)) {
-            assert(seen < count);
-            assert(cur->datum.u.xperms->driver == expected_drivers[seen]);
-            seen++;
+    for (u32 i = 0; i < tab->nslot; ++i) {
+        const struct avtab_node *prev = NULL;
+        for (const struct avtab_node *cur = tab->htable[i]; cur; prev = cur, cur = cur->next) {
+            assert((u32)avtab_hash(&cur->key, tab->mask) == i);
+            reachable++;
+            assert(reachable <= tab->nel);
+            if (prev) {
+                assert(prev->key.source_type < cur->key.source_type ||
+                       (prev->key.source_type == cur->key.source_type &&
+                        (prev->key.target_type < cur->key.target_type ||
+                         (prev->key.target_type == cur->key.target_type &&
+                          prev->key.target_class <= cur->key.target_class))));
+            }
+            if (cur->key.source_type == s && cur->key.target_type == t &&
+                cur->key.target_class == c && (cur->key.specified & AVTAB_XPERMS)) {
+                assert(seen < count);
+                assert(cur->datum.u.xperms->driver == expected_drivers[seen]);
+                seen++;
+            }
         }
     }
+    assert(reachable == tab->nel);
     assert(seen == count);
 }
 
@@ -314,7 +330,8 @@ int main(void)
     add_xperm(&src.policydb.te_avtab, 3, 2, 1, 0x51, 1);
     add_xperm(&src.policydb.te_avtab, 3, 2, 1, 0x52, 2);
     add_xperm(&src.policydb.te_avtab, 3, 2, 1, 0x53, 3);
-    add_data(&src.policydb.te_avtab, 9, 4, 2, AVTAB_ALLOWED, 0x99);
+    /* On a hash64 shrink, siblings are spliced before this existing node. */
+    add_data(&src.policydb.te_avtab, 9, 4, 3, AVTAB_ALLOWED, 0x99);
     assert(src.policydb.te_avtab.nel == 8);
 
     /* 1. Same nslot copy preserves exact order, length, and deep-copies xperms. */
@@ -366,13 +383,32 @@ int main(void)
         free(rehashed);
     }
 
-    /* 4. OOM during insert frees partial table cleanly (checked by ASan). */
+    /* 4. Fail each table allocation and each insertion into a partial copy. */
     forced_nslot = 4;
-    insert_calls = 0;
-    fail_insert_at = 5;
-    struct selinux_policy *oom = yz_policy_dup_avtab(&src);
-    assert(IS_ERR(oom) && PTR_ERR(oom) == -ENOMEM);
+    for (int i = 1; i <= 2; ++i) {
+        alloc_calls = 0;
+        fail_alloc_at = i;
+        struct selinux_policy *oom = yz_policy_dup_avtab(&src);
+        assert(IS_ERR(oom) && PTR_ERR(oom) == -ENOMEM);
+    }
+    fail_alloc_at = 0;
+    for (u32 i = 1; i <= src.policydb.te_avtab.nel; ++i) {
+        insert_calls = 0;
+        fail_insert_at = i;
+        struct selinux_policy *oom = yz_policy_dup_avtab(&src);
+        assert(IS_ERR(oom) && PTR_ERR(oom) == -ENOMEM);
+    }
     fail_insert_at = 0;
+
+    /* An empty source needs only the destination table. */
+    struct selinux_policy empty = {0};
+    alloc_calls = 0;
+    fail_alloc_at = 2;
+    struct selinux_policy *copy = yz_policy_dup_avtab(&empty);
+    assert(!IS_ERR(copy) && alloc_calls == 1 && copy->policydb.te_avtab.nel == 0);
+    yz_call_avtab_destroy(&copy->policydb.te_avtab);
+    free(copy);
+    fail_alloc_at = 0;
 
     /* 5. NULL xperms returns -EINVAL and cleans up partial table. */
     struct avtab_node *xnode = NULL;
@@ -390,7 +426,6 @@ int main(void)
     xnode->datum.u.xperms = saved_xp;
 
     /* 6. yz_policy_remove_avtab_node: -ENOMEM keeps empty node & len; normal removes & shrinks len. */
-    forced_nslot = 1;
     struct avtab_node *victim = same->policydb.te_avtab.htable[0];
     for (u32 i = 0; !victim && i < same->policydb.te_avtab.nslot; ++i)
         victim = same->policydb.te_avtab.htable[i];
@@ -414,11 +449,16 @@ int main(void)
 '''
         with tempfile.TemporaryDirectory() as work:
             binary = Path(work) / 'avtab-dup'
-            subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-g', '-O1',
-                            '-Wall', '-Werror', '-fsanitize=address,undefined',
-                            '-x', 'c', '-', '-o', str(binary)],
-                           input=fixture, text=True, check=True)
-            subprocess.run([str(binary)], check=True)
+            for name, min_slots in (('bitmask', 1), ('bitmask', 2), ('hash64', 2)):
+                with self.subTest(hash=name, min_slots=min_slots):
+                    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-g', '-O1',
+                                    '-Wall', '-Werror', '-fsanitize=address,undefined',
+                                    '-fno-sanitize-recover=undefined',
+                                    f'-DTEST_HASH64={int(name == "hash64")}',
+                                    f'-DTEST_MIN_SLOTS={min_slots}',
+                                    '-x', 'c', '-', '-o', str(binary)],
+                                   input=fixture, text=True, check=True)
+                    subprocess.run([str(binary)], check=True)
 
 
 if __name__ == '__main__':
