@@ -14,10 +14,20 @@ typedef uint32_t u32;
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #define CEXPR_MAXDEPTH 5
 enum { CEXPR_ATTR, CEXPR_NAMES, CEXPR_NOT, CEXPR_AND, CEXPR_OR };
-enum { CEXPR_TYPE = 1, CEXPR_TARGET = 2, CEXPR_L1L2 = 4 };
-enum { CEXPR_EQ, CEXPR_NEQ, CEXPR_DOM, CEXPR_DOMBY, CEXPR_INCOMP };
+enum {
+    CEXPR_TYPE = 4,
+    CEXPR_TARGET = 8,
+    CEXPR_L1L2 = 32,
+    CEXPR_L1H2 = 64,
+    CEXPR_H1L2 = 128,
+    CEXPR_H1H2 = 256,
+    CEXPR_L1H1 = 512,
+    CEXPR_L2H2 = 1024,
+};
+enum { CEXPR_EQ = 1, CEXPR_NEQ, CEXPR_DOM, CEXPR_DOMBY, CEXPR_INCOMP };
 enum {
     DEFAULT_SOURCE_LOW = 1,
+    DEFAULT_SOURCE_HIGH = 2,
     DEFAULT_SOURCE_LOW_HIGH = 3,
     DEFAULT_TARGET_LOW = 4,
     DEFAULT_TARGET_LOW_HIGH = 6
@@ -212,5 +222,117 @@ int main(void) {
     db.range_tr.size = 0;
     c.permissions = yz_policy_perm_mask(&socket_class, "read");
     assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+
+    /* Android socket create + connectto MLS constraints:
+     * create:    ((h1 == h2) && (l1 == l2)) || (t1 == mlstrustedsubject)
+     * connectto: (l1 == l2) || (t1 == mlstrustedsubject) || (t2 == mlstrustedsubject) */
+    struct constraint_expr create_or = {.expr_type = CEXPR_OR};
+    struct constraint_expr create_t1 = {.expr_type = CEXPR_NAMES,
+                                        .attr = CEXPR_TYPE,
+                                        .op = CEXPR_EQ,
+                                        .names = {1U << (DAEMON - 1)},
+                                        .next = &create_or};
+    struct constraint_expr create_and = {.expr_type = CEXPR_AND, .next = &create_t1};
+    struct constraint_expr create_l1l2 = {
+        .expr_type = CEXPR_ATTR, .attr = CEXPR_L1L2, .op = CEXPR_EQ, .next = &create_and};
+    struct constraint_expr create_h1h2 = {
+        .expr_type = CEXPR_ATTR, .attr = CEXPR_H1H2, .op = CEXPR_EQ, .next = &create_l1l2};
+
+    struct constraint_expr conn_or2 = {.expr_type = CEXPR_OR};
+    struct constraint_expr conn_t2 = {.expr_type = CEXPR_NAMES,
+                                      .attr = CEXPR_TARGET | CEXPR_TYPE,
+                                      .op = CEXPR_EQ,
+                                      .names = {1U << (DAEMON - 1)},
+                                      .next = &conn_or2};
+    struct constraint_expr conn_or1 = {.expr_type = CEXPR_OR, .next = &conn_t2};
+    struct constraint_expr conn_t1 = {.expr_type = CEXPR_NAMES,
+                                      .attr = CEXPR_TYPE,
+                                      .op = CEXPR_EQ,
+                                      .names = {1U << (DAEMON - 1)},
+                                      .next = &conn_or1};
+    struct constraint_expr conn_l1l2 = {
+        .expr_type = CEXPR_ATTR, .attr = CEXPR_L1L2, .op = CEXPR_EQ, .next = &conn_t1};
+
+    struct constraint_node conn_node = {
+        .permissions = yz_policy_perm_mask(&socket_class, "connectto"),
+        .expr = &conn_l1l2,
+    };
+    struct constraint_node create_node = {
+        .permissions = yz_policy_perm_mask(&socket_class, "create"),
+        .expr = &create_h1h2,
+        .next = &conn_node,
+    };
+    socket_class.constraints = &create_node;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+
+    conn_t2.names.bits = 0;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    conn_t2.names.bits = 1U << (DAEMON - 1);
+
+    /* Daemon self-create only gets h1 == h2 without mlstrustedsubject when
+     * default_range copies the full [l1, h1] range; h1 dom h2 holds for both. */
+    create_node.next = NULL;
+    create_t1.names.bits = 0;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    create_h1h2.op = CEXPR_DOM;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    create_h1h2.op = CEXPR_EQ;
+    socket_class.default_range = DEFAULT_SOURCE_LOW_HIGH;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    socket_class.default_range = DEFAULT_SOURCE_HIGH;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    socket_class.default_range = 0;
+    create_t1.names.bits = 1U << (DAEMON - 1);
+    create_node.next = &conn_node;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+
+    /* Exercise range_scan overflow (>16 entries) as well as direct matches. */
+    struct range_trans other_range = {SERVERS, SERVERS, socket_class.value};
+    struct hashtab_node overflow_nodes[18];
+    for (unsigned i = 0; i < 17; ++i) {
+        overflow_nodes[i].key = &other_range;
+        overflow_nodes[i].next = &overflow_nodes[i + 1];
+    }
+    range.target_class = 2;
+    overflow_nodes[17].key = &range;
+    overflow_nodes[17].next = NULL;
+    db.range_tr.size = 1;
+    db.range_tr.htable[0] = &overflow_nodes[0];
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    range.target_class = socket_class.value;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    db.range_tr.size = 0;
+    db.range_tr.htable[0] = &node;
+
+    struct constraint_expr neg = {.expr_type = CEXPR_NOT};
+    struct constraint_expr rel = {
+        .expr_type = CEXPR_ATTR, .attr = CEXPR_L2H2, .op = CEXPR_EQ};
+    c.permissions = yz_policy_perm_mask(&socket_class, "create");
+    c.expr = &rel;
+    c.next = NULL;
+    socket_class.constraints = &c;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.attr = CEXPR_L1H2;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.attr = CEXPR_L1H1;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.op = CEXPR_DOMBY;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.op = CEXPR_INCOMP;
+    rel.next = &neg;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.next = NULL;
+    rel.attr = 1; /* CEXPR_USER remains unknown without SID user facts. */
+    rel.op = CEXPR_EQ;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+
+    socket_class.default_range = DEFAULT_TARGET_LOW_HIGH;
+    rel.attr = CEXPR_L2H2;
+    assert(!yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.op = CEXPR_DOMBY;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
+    rel.attr = CEXPR_H1L2;
+    rel.op = CEXPR_DOM;
+    assert(yz_mount_host_allows_app_connect(&db, DAEMON));
     return 0;
 }

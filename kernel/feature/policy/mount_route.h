@@ -1,8 +1,71 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+enum yz_socket_mls {
+	YZ_MLS_UNRELATED = 0,
+	YZ_MLS_COPY_LOW,
+	YZ_MLS_COPY_RANGE,
+	YZ_MLS_SAME_LEVEL,
+};
+
+enum yz_mls_order {
+	YZ_MLS_ORDER_UNKNOWN = 0,
+	YZ_MLS_ORDER_EQ,
+	YZ_MLS_ORDER_DOM,
+	YZ_MLS_ORDER_DOMBY,
+};
+
+static enum yz_mls_order yz_socket_mls_order(enum yz_socket_mls mls, u32 attr)
+{
+	switch (mls) {
+	case YZ_MLS_SAME_LEVEL:
+		switch (attr) {
+		case CEXPR_L1L2:
+		case CEXPR_L1H2:
+		case CEXPR_H1L2:
+		case CEXPR_H1H2:
+		case CEXPR_L1H1:
+		case CEXPR_L2H2:
+			return YZ_MLS_ORDER_EQ;
+		default:
+			return YZ_MLS_ORDER_UNKNOWN;
+		}
+	case YZ_MLS_COPY_LOW:
+		switch (attr) {
+		case CEXPR_L1L2:
+		case CEXPR_L1H2:
+		case CEXPR_L2H2:
+			return YZ_MLS_ORDER_EQ;
+		case CEXPR_H1L2:
+		case CEXPR_H1H2:
+			return YZ_MLS_ORDER_DOM;
+		case CEXPR_L1H1:
+			return YZ_MLS_ORDER_DOMBY;
+		default:
+			return YZ_MLS_ORDER_UNKNOWN;
+		}
+	case YZ_MLS_COPY_RANGE:
+		switch (attr) {
+		case CEXPR_L1L2:
+		case CEXPR_H1H2:
+			return YZ_MLS_ORDER_EQ;
+		case CEXPR_H1L2:
+			return YZ_MLS_ORDER_DOM;
+		case CEXPR_L1H2:
+		case CEXPR_L1H1:
+		case CEXPR_L2H2:
+			return YZ_MLS_ORDER_DOMBY;
+		default:
+			return YZ_MLS_ORDER_UNKNOWN;
+		}
+	case YZ_MLS_UNRELATED:
+	default:
+		return YZ_MLS_ORDER_UNKNOWN;
+	}
+}
+
 /* Only facts shared by every possible client context can prove a route. */
 static bool yz_socket_constraint(const struct constraint_expr *expr, u32 source,
-				 u32 target, bool same_low)
+				 u32 target, enum yz_socket_mls mls)
 {
 	/* AND takes the lesser value, OR the greater, and NOT negates it. */
 	enum { YZ_NEVER = -1, YZ_UNKNOWN, YZ_ALWAYS };
@@ -27,15 +90,29 @@ static bool yz_socket_constraint(const struct constraint_expr *expr, u32 source,
 
 				stack[depth - 1] = member == (expr->op == CEXPR_EQ)
 						       ? YZ_ALWAYS : YZ_NEVER;
-			} else if (same_low && expr->expr_type == CEXPR_ATTR &&
-				   expr->attr == CEXPR_L1L2) {
-				if (expr->op == CEXPR_EQ ||
-				    expr->op == CEXPR_DOM ||
-				    expr->op == CEXPR_DOMBY)
-					stack[depth - 1] = YZ_ALWAYS;
-				else if (expr->op == CEXPR_NEQ ||
-					 expr->op == CEXPR_INCOMP)
-					stack[depth - 1] = YZ_NEVER;
+			} else if (expr->expr_type == CEXPR_ATTR) {
+				enum yz_mls_order order =
+				    yz_socket_mls_order(mls, expr->attr);
+
+				if (order == YZ_MLS_ORDER_EQ) {
+					if (expr->op == CEXPR_EQ ||
+					    expr->op == CEXPR_DOM ||
+					    expr->op == CEXPR_DOMBY)
+						stack[depth - 1] = YZ_ALWAYS;
+					else if (expr->op == CEXPR_NEQ ||
+						 expr->op == CEXPR_INCOMP)
+						stack[depth - 1] = YZ_NEVER;
+				} else if (order == YZ_MLS_ORDER_DOM) {
+					if (expr->op == CEXPR_DOM)
+						stack[depth - 1] = YZ_ALWAYS;
+					else if (expr->op == CEXPR_INCOMP)
+						stack[depth - 1] = YZ_NEVER;
+				} else if (order == YZ_MLS_ORDER_DOMBY) {
+					if (expr->op == CEXPR_DOMBY)
+						stack[depth - 1] = YZ_ALWAYS;
+					else if (expr->op == CEXPR_INCOMP)
+						stack[depth - 1] = YZ_NEVER;
+				}
 			}
 			break;
 		case CEXPR_NOT:
@@ -77,7 +154,7 @@ static bool yz_socket_uses_owner_type(struct policydb *db, u32 owner, u16 cls)
 }
 
 struct yz_socket_range_scan {
-	bool default_low;
+	enum yz_socket_mls mode;
 	bool overflow;
 	unsigned int count;
 	u32 owners[16];
@@ -92,12 +169,14 @@ static void yz_socket_range_scan_init(struct yz_socket_range_scan *scan,
 	u32 i;
 
 	memset(scan, 0, sizeof(*scan));
-	if (cls->default_range && cls->default_range != DEFAULT_SOURCE_LOW &&
-	    cls->default_range != DEFAULT_SOURCE_LOW_HIGH &&
-	    cls->default_range != DEFAULT_TARGET_LOW &&
-	    cls->default_range != DEFAULT_TARGET_LOW_HIGH)
+	if (!cls->default_range || cls->default_range == DEFAULT_SOURCE_LOW ||
+	    cls->default_range == DEFAULT_TARGET_LOW)
+		scan->mode = YZ_MLS_COPY_LOW;
+	else if (cls->default_range == DEFAULT_SOURCE_LOW_HIGH ||
+		 cls->default_range == DEFAULT_TARGET_LOW_HIGH)
+		scan->mode = YZ_MLS_COPY_RANGE;
+	else
 		return;
-	scan->default_low = true;
 	if (!htable)
 		return;
 	for (i = 0; i < db->range_tr.size; i++) {
@@ -118,22 +197,22 @@ static void yz_socket_range_scan_init(struct yz_socket_range_scan *scan,
 	}
 }
 
-static bool yz_socket_inherits_low(const struct yz_socket_range_scan *scan,
-				   struct policydb *db, struct class_datum *cls,
-				   u32 owner)
+static enum yz_socket_mls
+yz_socket_self_mls(const struct yz_socket_range_scan *scan, struct policydb *db,
+		   struct class_datum *cls, u32 owner, bool single_level)
 {
 	struct hashtab_node *node;
 	unsigned int j;
 	u32 i;
 
-	if (!scan->default_low)
-		return false;
+	if (scan->mode == YZ_MLS_UNRELATED)
+		return YZ_MLS_UNRELATED;
 	if (!scan->overflow) {
 		for (j = 0; j < scan->count; j++) {
 			if (scan->owners[j] == owner)
-				return false;
+				return YZ_MLS_UNRELATED;
 		}
-		return true;
+		return single_level ? YZ_MLS_SAME_LEVEL : scan->mode;
 	}
 	for (i = 0; i < db->range_tr.size; i++) {
 		for (node = db->range_tr.htable[i]; node; node = node->next) {
@@ -142,15 +221,15 @@ static bool yz_socket_inherits_low(const struct yz_socket_range_scan *scan,
 			if (range->source_type == owner &&
 			    range->target_type == owner &&
 			    range->target_class == cls->value)
-				return false;
+				return YZ_MLS_UNRELATED;
 		}
 	}
-	return true;
+	return single_level ? YZ_MLS_SAME_LEVEL : scan->mode;
 }
 
 static bool yz_host_socket_allows(struct policydb *db, struct class_datum *cls,
 				  u32 source, u32 target, u32 required,
-				  u32 temporary, bool same_low)
+				  u32 temporary, enum yz_socket_mls mls)
 {
 	struct type_datum *const *types = db->type_val_to_struct;
 	struct constraint_node *c;
@@ -161,7 +240,7 @@ static bool yz_host_socket_allows(struct policydb *db, struct class_datum *cls,
 		return false;
 	for (c = cls->constraints; c; c = c->next)
 		if ((c->permissions & required) &&
-		    !yz_socket_constraint(c->expr, source, target, same_low))
+		    !yz_socket_constraint(c->expr, source, target, mls))
 			return false;
 
 	ebitmap_for_each_positive_bit(&db->type_attr_map_array[source - 1], sn,
@@ -245,8 +324,9 @@ static bool yz_mount_host_allows_app_connect(struct policydb *db, u32 daemon)
 	if (!yz_socket_uses_owner_type(db, daemon, cls->value) ||
 	    !yz_host_socket_allows(
 		db, cls, daemon, daemon, listener, 0,
-		yz_socket_inherits_low(&range_scan, db, cls, daemon)) ||
-	    !yz_host_socket_allows(db, cls, daemon, daemon, reply, 0, false))
+		yz_socket_self_mls(&range_scan, db, cls, daemon, false)) ||
+	    !yz_host_socket_allows(db, cls, daemon, daemon, reply, 0,
+				   YZ_MLS_UNRELATED))
 		return false;
 	for (t = 0; t < db->p_types.nprim; t++) {
 		struct ebitmap *sources = &db->type_attr_map_array[t];
@@ -262,12 +342,14 @@ static bool yz_mount_host_allows_app_connect(struct policydb *db, u32 daemon)
 			continue;
 		saw_isolated |= t + 1 == isolated->value;
 		saw_app |= app && t + 1 != isolated->value;
+		/* Zygote specializes client contexts to a single MCS level. */
 		if (!yz_socket_uses_owner_type(db, t + 1, cls->value) ||
 		    !yz_host_socket_allows(
 			db, cls, t + 1, t + 1, client, 0,
-			yz_socket_inherits_low(&range_scan, db, cls, t + 1)) ||
+			yz_socket_self_mls(&range_scan, db, cls, t + 1,
+					   true)) ||
 		    !yz_host_socket_allows(db, cls, t + 1, daemon, connect,
-					   temporary, false))
+					   temporary, YZ_MLS_UNRELATED))
 			return false;
 	}
 	return saw_app && saw_isolated;
