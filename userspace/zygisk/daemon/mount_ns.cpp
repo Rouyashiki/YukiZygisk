@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -276,6 +277,17 @@ int build_clean_mount_ns_fd(pid_t zygote_pid) {
   (void)std::snprintf(zygote_ns_path, sizeof(zygote_ns_path), "/proc/%d/ns/mnt",
                       static_cast<int>(zygote_pid));
 
+  struct stat zygote_ns{};
+  if (stat(zygote_ns_path, &zygote_ns) != 0)
+    return -1;
+  struct stat init_ns{};
+  if (stat("/proc/1/ns/mnt", &init_ns) == 0 &&
+      init_ns.st_dev == zygote_ns.st_dev &&
+      init_ns.st_ino == zygote_ns.st_ino) {
+    errno = EAGAIN;
+    return -1;
+  }
+
   std::string mountinfo;
   if (!read_file_all(mountinfo_path, &mountinfo))
     return -1;
@@ -315,6 +327,8 @@ int build_clean_mount_ns_fd(pid_t zygote_pid) {
 
     if (unshare(CLONE_NEWNS) != 0)
       _exit(3);
+    if (mount(nullptr, "/", nullptr, MS_SLAVE | MS_REC, nullptr) != 0)
+      _exit(6);
 
     size_t perm_failures = 0;
     for (const char *target_ptr : target_ptrs) {
