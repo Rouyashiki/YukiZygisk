@@ -26,6 +26,7 @@
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 
+#include "feature/api.h"
 #include "host/host.h"
 #include "host/root_impl.h"
 #include "host/runtime.h"
@@ -113,6 +114,11 @@ static struct yz_policy_cache __rcu *yz_policy_cache;
 yz_ksu_is_allow_uid_fn yz_ksu_is_allow_uid_ptr;
 yz_ksu_uid_should_umount_fn yz_ksu_uid_should_umount_ptr;
 yz_ksu_get_allow_list_fn yz_ksu_get_allow_list_ptr;
+typedef bool (*yz_ksu_is_dynamic_mgr_fn)(uid_t uid);
+typedef uid_t (*yz_ksu_superkey_get_mgr_fn)(void);
+static unsigned long yz_ksu_manager_uid_addr;
+static yz_ksu_is_dynamic_mgr_fn yz_ksu_is_dynamic_mgr_ptr;
+static yz_ksu_superkey_get_mgr_fn yz_ksu_superkey_get_mgr_ptr;
 
 const char *(*yz_ap_su_get_path)(void);
 int (*yz_ap_is_su_allow_uid)(uid_t uid);
@@ -247,7 +253,66 @@ int yz_host_install_policy_cache(struct file *file)
 		synchronize_rcu();
 		kvfree(old);
 	}
+	yz_endpoint_refresh_policy();
 	return 0;
+}
+
+bool yz_host_export_policy_snapshot(struct yz_uid_policy_snap_entry *entries,
+				    u32 capacity, u32 *out_count,
+				    bool *out_default_umount,
+				    u32 *out_manager_appid, bool *out_complete)
+{
+	const struct yz_policy_cache *cache;
+	bool default_umount = false;
+	bool complete = false;
+	u32 manager_appid = YZ_SNAPSHOT_MANAGER_NONE;
+	u32 count = 0;
+	u32 i;
+
+	if (!yz_host_policy_uses_fallback()) {
+		if (out_count)
+			*out_count = 0;
+		if (out_default_umount)
+			*out_default_umount = false;
+		if (out_manager_appid)
+			*out_manager_appid = YZ_SNAPSHOT_MANAGER_NONE;
+		if (out_complete)
+			*out_complete = false;
+		return false;
+	}
+
+	rcu_read_lock();
+	cache = rcu_dereference(yz_policy_cache);
+	if (cache) {
+		default_umount = cache->default_should_umount;
+		complete = cache->complete;
+		manager_appid = cache->manager_appid == YZ_POLICY_REFRESH_ALL
+				    ? YZ_SNAPSHOT_MANAGER_NONE
+				    : cache->manager_appid;
+		for (i = 0; i < cache->count; ++i) {
+			if (entries && count < capacity) {
+				entries[count].uid = cache->entries[i].uid;
+				entries[count].flags =
+				    cache->entries[i].should_umount
+					? YZ_UID_POLICY_F_SHOULD_UMOUNT
+					: 0U;
+				count++;
+			} else {
+				complete = false;
+			}
+		}
+	}
+	rcu_read_unlock();
+
+	if (out_count)
+		*out_count = count;
+	if (out_default_umount)
+		*out_default_umount = default_umount;
+	if (out_manager_appid)
+		*out_manager_appid = manager_appid;
+	if (out_complete)
+		*out_complete = complete;
+	return complete;
 }
 
 static int yz_policy_cache_lookup(uid_t uid, bool *should_umount)
@@ -620,6 +685,17 @@ static bool yz_ksu_detect(bool *policy_available)
 			if (addr && yz_valid_kernel_addr(addr))
 				yz_ksu_is_allow_uid_ptr = (void *)addr;
 		}
+		addr = yz_lookup_name_quiet("ksu_manager_appid");
+		if (!addr || !yz_valid_kernel_addr(addr))
+			addr = yz_lookup_name_quiet("ksu_manager_uid");
+		if (addr && yz_valid_kernel_addr(addr))
+			yz_ksu_manager_uid_addr = addr;
+		addr = yz_lookup_callable_quiet("ksu_is_dynamic_manager_uid");
+		if (addr && yz_valid_kernel_addr(addr))
+			yz_ksu_is_dynamic_mgr_ptr = (void *)addr;
+		addr = yz_lookup_callable_quiet("superkey_get_manager_uid");
+		if (addr && yz_valid_kernel_addr(addr))
+			yz_ksu_superkey_get_mgr_ptr = (void *)addr;
 	}
 
 	if (yz_ksu_module_present) {
@@ -679,6 +755,9 @@ int yz_host_root_detect(void)
 	yz_ksu_is_allow_uid_ptr = NULL;
 	yz_ksu_uid_should_umount_ptr = NULL;
 	yz_ksu_get_allow_list_ptr = NULL;
+	yz_ksu_manager_uid_addr = 0;
+	yz_ksu_is_dynamic_mgr_ptr = NULL;
+	yz_ksu_superkey_get_mgr_ptr = NULL;
 
 	ksu_seen = yz_ksu_detect(&ksu_policy_available);
 	if (ksu_seen && !ksu_policy_available)
@@ -693,6 +772,9 @@ int yz_host_root_detect(void)
 	if (yz_force_policy_fallback) {
 		ksu_policy_available = false;
 		yz_ksu_uid_should_umount_ptr = NULL;
+		yz_ksu_manager_uid_addr = 0;
+		yz_ksu_is_dynamic_mgr_ptr = NULL;
+		yz_ksu_superkey_get_mgr_ptr = NULL;
 		yz_ap_get_mod_exclude = NULL;
 	}
 
@@ -784,6 +866,79 @@ YZ_INDIRECT_CALL int yz_host_uid_should_umount(uid_t uid,
 	case YZ_ROOT_OWNER_NONE:
 	default:
 		return -EOPNOTSUPP;
+	}
+}
+
+YZ_INDIRECT_CALL bool yz_host_uid_is_manager(uid_t uid, bool *is_manager)
+{
+	const struct yz_policy_cache *cache;
+	u32 appid;
+	u32 raw_mgr = (u32)-1;
+	bool known = false;
+
+	if (!is_manager)
+		return false;
+	*is_manager = false;
+	if (!READ_ONCE(yz_root_policy_allowed))
+		return false;
+
+	switch (READ_ONCE(yz_root_owner)) {
+	case YZ_ROOT_OWNER_KERNELPATCH:
+		return true;
+	case YZ_ROOT_OWNER_KERNELSU:
+		appid = (u32)uid % 100000U;
+		if (appid < 10000U || appid > 19999U)
+			return true;
+		if (yz_ksu_superkey_get_mgr_ptr) {
+			u32 suid = (u32)yz_ksu_superkey_get_mgr_ptr();
+
+			if (suid != (u32)-1) {
+				u32 sappid = suid % 100000U;
+
+				if (sappid >= 10000U && sappid <= 19999U) {
+					if (sappid == appid) {
+						*is_manager = true;
+						return true;
+					}
+					known = true;
+				}
+			}
+		}
+		if (yz_ksu_is_dynamic_mgr_ptr &&
+		    yz_ksu_is_dynamic_mgr_ptr(uid)) {
+			*is_manager = true;
+			return true;
+		}
+		if (yz_ksu_manager_uid_addr &&
+		    yz_kernel_read_nofault(&raw_mgr, yz_ksu_manager_uid_addr,
+					   sizeof(raw_mgr))) {
+			if (raw_mgr != (u32)-1) {
+				u32 mgr_appid = raw_mgr % 100000U;
+
+				if (mgr_appid >= 10000U &&
+				    mgr_appid <= 19999U && mgr_appid == appid) {
+					*is_manager = true;
+					return true;
+				}
+			}
+			known = true;
+		}
+		if (!known || !yz_ksu_manager_uid_addr) {
+			rcu_read_lock();
+			cache = rcu_dereference(yz_policy_cache);
+			if (cache && cache->complete) {
+				if (cache->manager_appid !=
+					YZ_POLICY_REFRESH_ALL &&
+				    cache->manager_appid == appid)
+					*is_manager = true;
+				known = true;
+			}
+			rcu_read_unlock();
+		}
+		return known;
+	case YZ_ROOT_OWNER_NONE:
+	default:
+		return false;
 	}
 }
 
@@ -902,5 +1057,8 @@ void yz_host_root_exit(void)
 	yz_ksu_is_allow_uid_ptr = NULL;
 	yz_ksu_uid_should_umount_ptr = NULL;
 	yz_ksu_get_allow_list_ptr = NULL;
+	yz_ksu_manager_uid_addr = 0;
+	yz_ksu_is_dynamic_mgr_ptr = NULL;
+	yz_ksu_superkey_get_mgr_ptr = NULL;
 	yz_ap_clear_symbols();
 }

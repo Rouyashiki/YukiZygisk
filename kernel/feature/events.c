@@ -120,6 +120,7 @@ void yz_events_init(void)
 void yz_events_exit(void)
 {
 	if (yz_events_sock) {
+		yz_events_emit_event(0, 0, 0);
 		netlink_kernel_release(yz_events_sock);
 		yz_events_sock = NULL;
 	}

@@ -692,6 +692,7 @@ int yz_auth_begin(struct yz_auth_session *s, unsigned int request,
 		break;
 	case YZ_IOCTL_REGISTER_ENDPOINT:
 	case YZ_IOCTL_UNREGISTER_ENDPOINT:
+	case YZ_IOCTL_PUBLISH_SNAPSHOT:
 	case YZ_IOCTL_HANDOFF:
 	case YZ_IOCTL_UMOUNT_PID:
 	case YZ_IOCTL_SET_CLEAN_MNT_NS:

@@ -737,6 +737,8 @@ static long yukizygisk_ioctl_dispatch(struct file *file,
 		return yz_endpoint_unregister(uarg);
 	case YZ_IOCTL_GET_ENDPOINT_STATE_FD:
 		return yz_endpoint_get_fd(uarg);
+	case YZ_IOCTL_PUBLISH_SNAPSHOT:
+		return yz_endpoint_publish_snapshot(uarg);
 	case YZ_IOCTL_GET_HEALTH:
 		return yz_exit_history_get_health(uarg);
 	case YZ_IOCTL_REPORT_RUNTIME:

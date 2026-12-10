@@ -69,8 +69,18 @@ void yz_host_root_exit(void);
 bool yz_host_root_allows_policy(void);
 bool yz_host_policy_uses_fallback(void);
 bool yz_host_policy_cache_ready(void);
+struct yz_uid_policy_snap_entry {
+	u32 uid;
+	u32 flags;
+};
+
 int yz_host_uid_should_umount(uid_t uid, bool *should_umount);
+bool yz_host_uid_is_manager(uid_t uid, bool *is_manager);
 int yz_host_install_policy_cache(struct file *file);
+bool yz_host_export_policy_snapshot(struct yz_uid_policy_snap_entry *entries,
+				    u32 capacity, u32 *out_count,
+				    bool *out_default_umount,
+				    u32 *out_manager_appid, bool *out_complete);
 const char *yz_host_root_name(void);
 u32 yz_host_root_flags(void);
 

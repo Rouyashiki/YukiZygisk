@@ -21,6 +21,7 @@ bool refresh(bool force);
 bool query_uid(uint32_t uid, bool *should_umount);
 // Query the registered KernelSU manager even when policy uses kernel callables.
 bool uid_is_manager(uint32_t uid);
+uint32_t current_manager_appid();
 void handle_refresh_request(uint32_t uid);
 const char *source_name();
 

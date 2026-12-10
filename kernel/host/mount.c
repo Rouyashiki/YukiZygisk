@@ -16,6 +16,7 @@
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
+#include <linux/limits.h>
 #include <linux/magic.h>
 #include <linux/mount.h>
 #include <linux/module.h>
@@ -25,6 +26,7 @@
 #include <linux/pid.h>
 #include <linux/printk.h>
 #include <linux/sched.h>
+#include <linux/sched/signal.h>
 #include <linux/sched/task.h>
 #include <linux/slab.h>
 #include <linux/sort.h>
@@ -35,11 +37,16 @@
 #include <linux/uaccess.h>
 #include <linux/uidgid.h>
 #include <linux/vmalloc.h>
+#ifdef CONFIG_COMPAT
+#include <linux/compat.h>
+#endif
 #include <uapi/linux/mount.h>
 #include <uapi/linux/sched.h>
 
-#include "host/host.h"
 #include "core/auth.h"
+#include "feature/api.h"
+#include "host/host.h"
+#include "host/lsm.h"
 #include "host/mount.h"
 #include "host/runtime.h"
 #include "uapi/yukizygisk.h"
@@ -530,6 +537,24 @@ static int yz_clean_mnt_ns_select_slot_locked(u8 abi, u32 generation)
 	return oldest_same_abi >= 0 ? oldest_same_abi : oldest_any;
 }
 
+static u32 yz_clean_mnt_ns_latest_gen_locked(u8 abi)
+{
+	u32 best_gen = 0;
+	u64 best_seq = 0;
+	int i;
+
+	for (i = 0; i < YZ_CLEAN_MNT_NS_SLOT_MAX; i++) {
+		if (!yz_clean_mnt_ns_slots[i].file ||
+		    yz_clean_mnt_ns_slots[i].abi != abi)
+			continue;
+		if (!best_gen || yz_clean_mnt_ns_slots[i].seq > best_seq) {
+			best_gen = yz_clean_mnt_ns_slots[i].generation;
+			best_seq = yz_clean_mnt_ns_slots[i].seq;
+		}
+	}
+	return best_gen;
+}
+
 static bool yz_is_nsfs_file(struct file *file)
 {
 	struct inode *inode;
@@ -546,6 +571,7 @@ int yz_host_set_clean_mnt_ns(u8 abi, u32 generation, struct file *file)
 {
 	struct file *old_files[YZ_CLEAN_MNT_NS_SLOT_MAX] = {};
 	unsigned long flags;
+	u32 latest_gen;
 	int old_count = 0;
 	int slot_idx;
 	int i;
@@ -564,7 +590,7 @@ int yz_host_set_clean_mnt_ns(u8 abi, u32 generation, struct file *file)
 		slot_idx = yz_clean_mnt_ns_select_slot_locked(abi, generation);
 		if (yz_clean_mnt_ns_slots[slot_idx].file)
 			old_files[old_count++] =
-				yz_clean_mnt_ns_slots[slot_idx].file;
+			    yz_clean_mnt_ns_slots[slot_idx].file;
 		yz_clean_mnt_ns_slots[slot_idx].abi = abi;
 		yz_clean_mnt_ns_slots[slot_idx].generation = generation;
 		yz_clean_mnt_ns_slots[slot_idx].seq = ++yz_clean_mnt_ns_seq;
@@ -582,17 +608,300 @@ int yz_host_set_clean_mnt_ns(u8 abi, u32 generation, struct file *file)
 			       sizeof(yz_clean_mnt_ns_slots[i]));
 		}
 	}
+	latest_gen = yz_clean_mnt_ns_latest_gen_locked(abi);
 	spin_unlock_irqrestore(&yz_clean_mnt_ns_lock, flags);
 
 	for (i = 0; i < old_count; i++)
 		fput(old_files[i]);
+	yz_endpoint_set_clean_mnt_ns_gen(abi, latest_gen);
 
 	if (file)
-		pr_info("yukizygisk: clean mnt_ns cached abi=%u gen=%u\n",
-			abi, generation);
+		pr_info("yukizygisk: clean mnt_ns cached abi=%u gen=%u\n", abi,
+			generation);
 	else
-		pr_info("yukizygisk: clean mnt_ns cleared abi=%u gen=%u\n",
-			abi, generation);
+		pr_info("yukizygisk: clean mnt_ns cleared abi=%u gen=%u\n", abi,
+			generation);
+	return 0;
+}
+
+static int yz_host_switch_clean_mnt_ns_current(u8 abi, u32 generation)
+{
+	struct file *clean_file = NULL;
+	const struct cred *old_cred;
+	unsigned long flags;
+	long syscall_ret;
+	int slot_idx;
+	int ret;
+	int fd;
+
+	if (generation == 0 || !yz_clean_mnt_ns_valid_abi(abi))
+		return -EINVAL;
+
+	ret = yz_mount_resolve_setns();
+	if (ret)
+		return ret;
+
+	spin_lock_irqsave(&yz_clean_mnt_ns_lock, flags);
+	slot_idx = yz_clean_mnt_ns_find_slot_locked(abi, generation);
+	if (slot_idx >= 0) {
+		yz_clean_mnt_ns_slots[slot_idx].seq = ++yz_clean_mnt_ns_seq;
+		clean_file = get_file(yz_clean_mnt_ns_slots[slot_idx].file);
+	}
+	spin_unlock_irqrestore(&yz_clean_mnt_ns_lock, flags);
+	if (!clean_file)
+		return -ENOENT;
+
+	fd = get_unused_fd_flags(O_CLOEXEC);
+	if (fd < 0) {
+		fput(clean_file);
+		return fd == -ENOSYS ? -EOPNOTSUPP : fd;
+	}
+	fd_install(fd, clean_file);
+
+	old_cred = yz_host_override_creds();
+	syscall_ret = yz_call_sys_setns(fd, CLONE_NEWNS);
+	yz_host_revert_creds(old_cred);
+	(void)yz_close_fd((unsigned int)fd);
+	return syscall_ret == -ENOSYS ? -EOPNOTSUPP : (int)syscall_ret;
+}
+
+typedef int (*yz_host_task_prctl_fn)(int option, unsigned long arg2,
+				     unsigned long arg3, unsigned long arg4,
+				     unsigned long arg5);
+
+static int yz_host_task_prctl_hook(int option, unsigned long arg2,
+				   unsigned long arg3, unsigned long arg4,
+				   unsigned long arg5);
+
+static struct yz_host_lsm_hook yz_mount_ns_prctl_lsm_hook =
+    YZ_HOST_LSM_HOOK_INIT(task_prctl, "cap_task_prctl", yz_host_task_prctl_hook,
+			  0);
+static bool yz_mount_ns_prctl_hooked;
+
+static YZ_INDIRECT_CALL int
+yz_call_orig_task_prctl(yz_host_task_prctl_fn orig, int option,
+			unsigned long arg2, unsigned long arg3,
+			unsigned long arg4, unsigned long arg5)
+{
+	return orig ? orig(option, arg2, arg3, arg4, arg5) : -ENOSYS;
+}
+
+static int yz_verify_text_page_current(unsigned long ucmd)
+{
+	struct yz_prctl_verify_text_cmd cmd;
+	struct vm_area_struct *vma;
+	struct file *file = NULL;
+	const void __user *user_ptr;
+	unsigned long page_addr;
+	unsigned int off;
+	loff_t file_off, file_size, pos;
+	u64 delta, base_off;
+	const struct cred *old_cred;
+	u8 *scratch;
+	u8 *live;
+	u8 *backing;
+	size_t want;
+	ssize_t nread;
+	int ret = 0;
+
+	BUILD_BUG_ON(sizeof(cmd) != 16 + 2 * YZ_PATCH_TEXT_MAX);
+
+	if (!ucmd)
+		return -EINVAL;
+#ifdef CONFIG_COMPAT
+	user_ptr = is_compat_task() ? compat_ptr((compat_uptr_t)ucmd)
+				    : (const void __user *)ucmd;
+#else
+	user_ptr = (const void __user *)ucmd;
+#endif
+	if (copy_from_user(&cmd, user_ptr, sizeof(cmd)))
+		return -EFAULT;
+	if (!cmd.len || cmd.len > YZ_PATCH_TEXT_MAX ||
+	    cmd.page_size != PAGE_SIZE)
+		return -EINVAL;
+	if (!cmd.addr || cmd.addr >= TASK_SIZE ||
+	    cmd.addr > TASK_SIZE - cmd.len)
+		return -EINVAL;
+
+	page_addr = (unsigned long)(cmd.addr & PAGE_MASK);
+	off = (unsigned int)(cmd.addr - page_addr);
+	if (off >= PAGE_SIZE || cmd.len > PAGE_SIZE - off)
+		return -EINVAL;
+
+	if (!current->mm || get_nr_threads(current) != 1)
+		return -EBUSY;
+
+	mmap_read_lock(current->mm);
+	vma = find_vma(current->mm, page_addr);
+	if (!vma || vma->vm_start > page_addr ||
+	    vma->vm_end < page_addr + PAGE_SIZE ||
+	    (vma->vm_flags & (VM_READ | VM_EXEC)) != (VM_READ | VM_EXEC) ||
+	    (vma->vm_flags & VM_SHARED) || !vma->vm_file) {
+		mmap_read_unlock(current->mm);
+		return -EINVAL;
+	}
+	if (vma->vm_pgoff > (ULLONG_MAX >> PAGE_SHIFT)) {
+		mmap_read_unlock(current->mm);
+		return -EINVAL;
+	}
+	delta = (u64)(page_addr - vma->vm_start);
+	base_off = (u64)vma->vm_pgoff << PAGE_SHIFT;
+	if (delta > (u64)LLONG_MAX - base_off) {
+		mmap_read_unlock(current->mm);
+		return -EINVAL;
+	}
+	file_off = (loff_t)(base_off + delta);
+	file = get_file(vma->vm_file);
+	mmap_read_unlock(current->mm);
+
+	if (!S_ISREG(file_inode(file)->i_mode)) {
+		fput(file);
+		return -EINVAL;
+	}
+
+	scratch = kvmalloc(PAGE_SIZE * 2, GFP_KERNEL);
+	if (!scratch) {
+		fput(file);
+		return -ENOMEM;
+	}
+	live = scratch;
+	backing = scratch + PAGE_SIZE;
+
+	if (access_process_vm(current, page_addr, live, PAGE_SIZE,
+			      FOLL_FORCE) != (int)PAGE_SIZE) {
+		ret = -EFAULT;
+		goto out;
+	}
+	if (memcmp(live + off, cmd.patched, cmd.len) != 0) {
+		ret = -EBADE;
+		goto out;
+	}
+	memcpy(live + off, cmd.saved, cmd.len);
+
+	file_size = i_size_read(file_inode(file));
+	if (file_off < 0 || file_off >= file_size) {
+		ret = -EINVAL;
+		goto out;
+	}
+	want = (file_size - file_off) < (loff_t)PAGE_SIZE
+		   ? (size_t)(file_size - file_off)
+		   : (size_t)PAGE_SIZE;
+	if (want < (size_t)off + cmd.len) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	memset(backing, 0, PAGE_SIZE);
+	pos = file_off;
+	old_cred = yz_host_override_creds();
+	nread = yz_kernel_read(file, backing, want, &pos);
+	yz_host_revert_creds(old_cred);
+	if (nread != (ssize_t)want) {
+		ret = nread < 0 ? (int)nread : -EIO;
+		goto out;
+	}
+
+	ret = memcmp(live, backing, PAGE_SIZE) == 0 ? 0 : -EBADE;
+out:
+	kvfree(scratch);
+	fput(file);
+	return ret;
+}
+
+static int yz_host_task_prctl_hook_impl(int option, unsigned long arg2,
+					unsigned long arg3, unsigned long arg4,
+					unsigned long arg5)
+{
+	yz_host_task_prctl_fn orig = (yz_host_task_prctl_fn)READ_ONCE(
+	    yz_mount_ns_prctl_lsm_hook.original);
+	u64 cookie;
+	u64 provided;
+	u32 subop;
+	u32 abi;
+
+	if (likely((u32)option != YZ_PRCTL_CHILD_OPTION))
+		return yz_call_orig_task_prctl(orig, option, arg2, arg3, arg4,
+					       arg5);
+
+	cookie = yz_endpoint_prctl_cookie();
+	provided = ((u64)(u32)arg3 << 32) | (u32)arg2;
+	if (!cookie || provided != cookie)
+		return yz_call_orig_task_prctl(orig, option, arg2, arg3, arg4,
+					       arg5);
+
+	subop = (u32)arg4 >> 16;
+	abi = (u32)arg4 & 0xffffU;
+	if (subop == YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE) {
+		if (!yz_clean_mnt_ns_valid_abi((u8)abi) ||
+		    yz_runtime_task_abi(current) != abi)
+			return -EPERM;
+		return yz_verify_text_page_current(arg5);
+	}
+
+	if (!uid_eq(current_uid(), GLOBAL_ROOT_UID) ||
+	    !uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
+	    !yz_host_is_zygote(current_cred()))
+		return yz_call_orig_task_prctl(orig, option, arg2, arg3, arg4,
+					       arg5);
+
+	if (!yz_clean_mnt_ns_valid_abi((u8)abi) ||
+	    yz_runtime_task_abi(current) != abi)
+		return -EPERM;
+
+	if (subop == YZ_PRCTL_SUBOP_INSTALL_CLEAN_MNT_NS) {
+		u32 generation = (u32)arg5;
+
+		if (!generation)
+			return -EINVAL;
+		return yz_host_switch_clean_mnt_ns_current((u8)abi, generation);
+	}
+	if (subop == YZ_PRCTL_SUBOP_QUERY_UID_FLAGS) {
+		uid_t uid = (uid_t)(u32)arg5;
+		bool should_umount = false;
+		bool is_manager = false;
+		u32 flags = 0;
+		int rc = yz_host_uid_should_umount(uid, &should_umount);
+
+		if (rc)
+			return rc == -ENOSYS ? -EOPNOTSUPP : rc;
+		if (should_umount)
+			flags |= YZ_UID_POLICY_F_SHOULD_UMOUNT;
+		if (yz_host_uid_is_manager(uid, &is_manager)) {
+			flags |= YZ_UID_POLICY_F_MANAGER_KNOWN;
+			if (is_manager)
+				flags |= YZ_UID_POLICY_F_IS_MANAGER;
+		}
+		return (int)(YZ_PRCTL_UID_FLAGS_TAG | flags);
+	}
+	return -EINVAL;
+}
+
+static YZ_NOCFI int yz_host_task_prctl_hook(int option, unsigned long arg2,
+					    unsigned long arg3,
+					    unsigned long arg4,
+					    unsigned long arg5)
+{
+	int index = yz_host_lsm_enter();
+	int ret = yz_host_task_prctl_hook_impl(option, arg2, arg3, arg4, arg5);
+
+	yz_host_lsm_leave(index);
+	return ret;
+}
+
+int yz_host_mount_init(void)
+{
+	int ret;
+
+	if (yz_mount_ns_prctl_hooked)
+		return 0;
+	ret = yz_host_register_lsm_hook(&yz_mount_ns_prctl_lsm_hook);
+	if (ret) {
+		pr_warn("yukizygisk: task_prctl hook unavailable: %d; using "
+			"socket fallback\n",
+			ret);
+		return ret;
+	}
+	yz_mount_ns_prctl_hooked = true;
 	return 0;
 }
 
@@ -755,6 +1064,11 @@ void yz_host_mount_exit(void)
 	unsigned long flags;
 	int i;
 
+	if (yz_mount_ns_prctl_hooked) {
+		yz_host_unregister_lsm_hook(&yz_mount_ns_prctl_lsm_hook);
+		yz_mount_ns_prctl_hooked = false;
+	}
+
 	spin_lock_irqsave(&yz_clean_mnt_ns_lock, flags);
 	for (i = 0; i < YZ_CLEAN_MNT_NS_SLOT_MAX; i++) {
 		files[i] = yz_clean_mnt_ns_slots[i].file;
@@ -768,4 +1082,5 @@ void yz_host_mount_exit(void)
 		if (files[i])
 			fput(files[i]);
 	}
+	yz_endpoint_set_clean_mnt_ns_gen(0, 0);
 }

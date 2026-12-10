@@ -576,6 +576,14 @@ bool uid_is_manager(uint32_t uid) {
   return g.ksu.registered_manager_appid(&manager) && appid == manager;
 }
 
+uint32_t current_manager_appid() {
+  if (g.owner != YZ_ROOT_OWNER_UAPI_KERNELSU)
+    return YZ_SNAPSHOT_MANAGER_NONE;
+  uint32_t manager = 0;
+  return g.ksu.registered_manager_appid(&manager) ? manager
+                                                  : YZ_SNAPSHOT_MANAGER_NONE;
+}
+
 bool refresh(bool force) {
   if (!g.enabled)
     return true;

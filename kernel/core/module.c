@@ -186,6 +186,8 @@ static noinline int __init yukizygisk_init(void)
 	yz_host_lsm_init();
 	yz_stage_lsm_active = true;
 	pr_info("yukizygisk: init step lsm done\n");
+	(void)yz_host_mount_init();
+	yz_endpoint_refresh_policy();
 
 	if (yz_init_stage_mask & YZ_INIT_STAGE_EXEC) {
 		pr_info("yukizygisk: init step exec\n");

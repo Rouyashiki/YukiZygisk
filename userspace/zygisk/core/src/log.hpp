@@ -12,6 +12,8 @@
 
 #include "userspace/zygisk/daemon/zygiskd.hpp"
 
+extern "C" void yz_log_set_child_mode(bool in_child, bool debug_child_log);
+
 extern "C" __attribute__((format(printf, 2, 3))) void
 yz_log(uint8_t level, const char *format, ...);
 
@@ -26,6 +28,14 @@ yz_log(uint8_t level, const char *format, ...);
 
 extern "C" __attribute__((weak, format(printf, 1, 2))) void
 yz_klog(const char *fmt, ...);
+
+extern "C" __attribute__((weak)) void
+yz_klog_set_child_mode(bool in_child, bool debug_child_log);
+
+inline void yz_log_set_child_mode(bool in_child, bool debug_child_log) {
+  if (yz_klog_set_child_mode != nullptr)
+    yz_klog_set_child_mode(in_child, debug_child_log);
+}
 
 #define YZ_LOG(...)                                                            \
   do {                                                                         \
