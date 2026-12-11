@@ -347,7 +347,6 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .wall-initial { font-size: 1.25rem; font-weight: 600; }
 .wall-avatar:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
 .contributor-hint { margin-top: 12px; color: var(--md-sys-color-on-surface-variant); font-size: .75rem; line-height: 1.4; }
-.contributor-names { margin-top: 8px; padding: 0 4px; color: var(--md-sys-color-on-surface-variant); font-size: .6875rem; line-height: 1.5; overflow-wrap: anywhere; }
 .view > .info-list { margin-top: 24px; }
 
 .bottom-nav {

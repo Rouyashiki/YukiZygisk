@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { openExternal } from "../lib/ksu";
 import Icon from "./Icon.vue";
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     icon?: string;
     title: string;
@@ -13,6 +14,10 @@ withDefaults(
   }>(),
   { interactive: false, chevron: false },
 );
+
+function onLinkClick(event: MouseEvent): void {
+  if (props.href && openExternal(props.href)) event.preventDefault();
+}
 </script>
 
 <template>
@@ -24,6 +29,7 @@ withDefaults(
     :target="href ? '_blank' : undefined"
     :rel="href ? 'noopener noreferrer' : undefined"
     :data-checked="checked === null ? undefined : checked"
+    @click="onLinkClick"
   >
     <span v-if="icon" class="setting-icon"><Icon :name="icon" /></span>
     <span class="row-copy">
