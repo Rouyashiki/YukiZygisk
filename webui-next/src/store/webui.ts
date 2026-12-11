@@ -329,6 +329,7 @@ export function openDetail(
   { updateHistory = true }: { updateHistory?: boolean } = {},
 ): void {
   if (state.dialog.open || state.dialog.closing || dialogBackPending || pendingTabNavigation !== null) return;
+  if (!detailExists(target)) return;
   state.dialog.detail = target;
   state.dialog.open = true;
   if (updateHistory) history.pushState({ ...history.state, yukizygiskDetail: target }, "", location.href);
@@ -402,6 +403,7 @@ export function bootHost(): void {
   applyTheme();
   document.documentElement.lang = language.value;
   initializeNavigation();
+  restoreDetailFromHistory();
   try {
     setFullScreen(true);
     void enableEdgeToEdge(true).catch(() => false);

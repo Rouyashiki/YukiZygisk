@@ -75,10 +75,11 @@ const rows = computed<Row[]>(() => {
   }));
 });
 
-watch([() => state.moduleKind, () => state.nativeView], async () => {
-  await Promise.resolve();
-  void animateSurface(document.querySelector("#view-modules .module-list"));
-});
+watch(
+  [() => state.moduleKind, () => state.nativeView],
+  () => void animateSurface(document.querySelector("#view-modules .module-list")),
+  { flush: "post" },
+);
 </script>
 
 <template>
