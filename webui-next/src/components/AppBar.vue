@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
-defineProps<{ title: string; aside?: string }>();
+defineProps<{ title: string }>();
 
 const bar = ref<HTMLElement>();
 
@@ -27,7 +27,6 @@ onBeforeUnmount(() => scroller?.removeEventListener("scroll", onScroll));
     <h1>{{ title }}</h1>
     <div class="app-bar-actions">
       <slot name="actions" />
-      <span v-if="aside" class="app-bar-aside">{{ aside }}</span>
     </div>
   </header>
 </template>
