@@ -3,6 +3,7 @@ import { computed } from "vue";
 import ChoiceRow from "../components/ChoiceRow.vue";
 import Icon from "../components/Icon.vue";
 import SegmentedSection from "../components/SegmentedSection.vue";
+import SettingsRow from "../components/SettingsRow.vue";
 import SwitchRow from "../components/SwitchRow.vue";
 import { policyModeText } from "../lib/status";
 import { language, setLanguage, t } from "../lib/translate";
@@ -132,23 +133,22 @@ function onDenylistKeydown(event: KeyboardEvent): void {
   </SegmentedSection>
 
   <SegmentedSection :title="t('settings.hiding')">
-    <div
-      class="setting-row choice-row"
+    <SettingsRow
+      class="choice-row"
+      icon="shield-alert"
+      :title="t('settings.denylistMode')"
+      :detail="denylistDescription"
+      :checked="state.config.denylist_mode !== 0"
       data-setting="denylist_mode"
-      :data-checked="String(state.config.denylist_mode !== 0)"
       :aria-disabled="!state.configReady"
       :aria-busy="busy('denylist_mode')"
     >
-      <span class="setting-icon"><Icon name="shield-alert" /></span>
-      <div class="row-copy">
-        <strong id="denylist-label">{{ t("settings.denylistMode") }}</strong>
-        <small id="denylist-description">{{ denylistDescription }}</small>
-      </div>
+      <template #trailing>
       <div
         id="denylist-mode"
         class="segmented connected-choice"
         role="radiogroup"
-        :aria-labelledby="'denylist-label'"
+        aria-labelledby="denylist-label"
         @keydown="onDenylistKeydown"
       >
         <button
@@ -169,15 +169,16 @@ function onDenylistKeydown(event: KeyboardEvent): void {
           <span class="segment-label">{{ t(`settings.denylist${name}Short`) }}</span>
         </button>
       </div>
-    </div>
-    <button type="button" class="list-row" @click="openDetail({ type: 'policy' })">
-      <div class="row-symbol plain"><Icon name="info" /></div>
-      <div class="row-copy">
-        <strong>{{ t("settings.policyTitle") }}</strong>
-        <small id="policy-owner">{{ rootImplLabel(state.status) }}</small>
-      </div>
-      <Icon name="chevron-right" class="chevron" />
-    </button>
+      </template>
+    </SettingsRow>
+    <SettingsRow
+      interactive
+      chevron
+      icon="info"
+      :title="t('settings.policyTitle')"
+      :detail="rootImplLabel(state.status)"
+      @click="openDetail({ type: 'policy' })"
+    />
   </SegmentedSection>
 
   <SegmentedSection :title="t('settings.diagnostics')">

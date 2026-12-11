@@ -25,6 +25,9 @@ onBeforeUnmount(() => scroller?.removeEventListener("scroll", onScroll));
 <template>
   <header ref="bar" class="app-bar">
     <h1>{{ title }}</h1>
-    <span v-if="aside" class="app-bar-aside">{{ aside }}</span>
+    <div class="app-bar-actions">
+      <slot name="actions" />
+      <span v-if="aside" class="app-bar-aside">{{ aside }}</span>
+    </div>
   </header>
 </template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import Icon from "../components/Icon.vue";
 import InfoList from "../components/InfoList.vue";
+import Section from "../components/Section.vue";
+import SettingsRow from "../components/SettingsRow.vue";
 import { t } from "../lib/translate";
 import { state } from "../store/webui";
 
@@ -9,7 +10,6 @@ const iconPath = "./icon.svg";
 const credits = [
   { href: "https://github.com/tiann/KernelSU", title: "KernelSU", subtitle: "GPL-3.0" },
   { href: "https://github.com/KOWX712/ksu-webui-demo", title: "KOWX712 / ksu-webui-demo", subtitle: "MIT" },
-  { href: "https://github.com/material-components/material-web", title: "Material Web", subtitle: "Apache-2.0" },
   { href: "https://lucide.dev", title: "Lucide", subtitle: "ISC" },
 ];
 </script>
@@ -23,43 +23,32 @@ const credits = [
     </div>
   </div>
   <p class="about-description">{{ t("about.description") }}</p>
-  <section class="section">
-    <div class="section-heading"><h2>{{ t("about.project") }}</h2></div>
-    <div class="row-list">
-      <a
-        class="list-row"
+
+  <Section :title="t('about.project')">
+    <div class="setting-list">
+      <SettingsRow
         href="https://github.com/Rouyashiki/YukiZygisk"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <div class="row-symbol plain"><Icon name="external-link" /></div>
-        <div class="row-copy">
-          <strong>Rouyashiki / YukiZygisk</strong>
-          <small>{{ t("about.author") }}: {{ state.meta.author }}</small>
-        </div>
-        <Icon name="external-link" class="chevron" />
-      </a>
+        icon="external-link"
+        title="Rouyashiki / YukiZygisk"
+        :detail="`${t('about.author')}: ${state.meta.author}`"
+        chevron
+      />
     </div>
-  </section>
-  <section class="section">
-    <div class="section-heading"><h2>{{ t("about.credits") }}</h2></div>
-    <div class="row-list">
-      <a
+  </Section>
+
+  <Section :title="t('about.credits')">
+    <div class="setting-list">
+      <SettingsRow
         v-for="credit in credits"
         :key="credit.title"
-        class="list-row"
         :href="credit.href"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <div class="row-symbol plain"><Icon name="external-link" /></div>
-        <div class="row-copy">
-          <strong>{{ credit.title }}</strong>
-          <small>{{ credit.subtitle }}</small>
-        </div>
-        <Icon name="external-link" class="chevron" />
-      </a>
+        icon="external-link"
+        :title="credit.title"
+        :detail="credit.subtitle"
+        chevron
+      />
     </div>
-  </section>
-  <InfoList :items="[{ label: t('about.license'), value: 'Apache-2.0 / GPL-2.0' }]" />
+  </Section>
+
+  <InfoList :items="[{ label: t('about.license'), value: 'Apache-2.0 / GPL-2.0', icon: 'shield-check' }]" />
 </template>

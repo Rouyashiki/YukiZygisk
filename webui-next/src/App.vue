@@ -5,7 +5,7 @@ import DetailDialog from "./components/DetailDialog.vue";
 import Icon from "./components/Icon.vue";
 import ToastStack from "./components/ToastStack.vue";
 import { t } from "./lib/translate";
-import { bootHost, selectTab, state, TABS } from "./store/webui";
+import { bootHost, refreshData, selectTab, state, TABS } from "./store/webui";
 import AboutView from "./views/AboutView.vue";
 import ModulesView from "./views/ModulesView.vue";
 import SettingsView from "./views/SettingsView.vue";
@@ -33,7 +33,21 @@ onMounted(bootHost);
       </nav>
       <main id="main-scroll" class="main">
         <div class="content">
-          <AppBar :title="t(`nav.${state.tab}`)" :aside="state.meta.version" />
+          <AppBar :title="t(`nav.${state.tab}`)" :aside="state.meta.version">
+            <template v-if="state.tab === 'status' || state.tab === 'modules'" #actions>
+              <button
+                type="button"
+                class="icon-button"
+                :class="{ spinning: state.refreshing }"
+                :disabled="state.refreshing"
+                :aria-label="t('common.refresh')"
+                :title="t('common.refresh')"
+                @click="refreshData({ manual: true })"
+              >
+                <Icon name="refresh-cw" />
+              </button>
+            </template>
+          </AppBar>
           <div v-show="state.tab === 'status'" id="view-status" class="view"><StatusView /></div>
           <div v-show="state.tab === 'modules'" id="view-modules" class="view"><ModulesView /></div>
           <div v-show="state.tab === 'settings'" id="view-settings" class="view"><SettingsView /></div>
