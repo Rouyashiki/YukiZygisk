@@ -162,13 +162,7 @@ export default defineConfig(({ mode }) => {
     localGithubToken();
   return {
     base: "./",
-    plugins: [
-      vue({
-        template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("md-") } },
-      }),
-      contributorsDev(token),
-      contributorsBuild(token),
-    ],
+    plugins: [vue(), contributorsDev(token), contributorsBuild(token)],
     build: { target: "es2020", outDir: "../build/webui", emptyOutDir: true },
     test: {
       include: ["src/**/*.test.ts"],
