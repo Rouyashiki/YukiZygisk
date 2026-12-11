@@ -69,6 +69,8 @@ export const DEFAULT_STATUS: Status = {
 
 export type RuntimeMode = "mock" | "live";
 
+export type ModuleDeployment = "lkm" | "builtin" | "unknown";
+
 const params = new URLSearchParams(globalThis.location?.search || "");
 const runtimeMode: RuntimeMode = params.get("mock") === "1" || !hasKernelSU() ? "mock" : "live";
 
@@ -84,6 +86,7 @@ export interface WebUiApi {
   getSystemInfo(): Promise<SystemInfo>;
   getSelinux(): Promise<string>;
   getModuleMeta(): Promise<ModuleMeta>;
+  getModuleDeployment(): Promise<ModuleDeployment>;
 }
 
 type Json = Record<string, unknown>;
@@ -263,6 +266,9 @@ const mockApi: WebUiApi = {
       description: "",
     };
   },
+  async getModuleDeployment() {
+    return "lkm";
+  },
 };
 
 async function queryStatus(): Promise<Status> {
@@ -338,6 +344,14 @@ const realApi: WebUiApi = {
     return output(result) || "Unknown";
   },
 
+  async getModuleDeployment() {
+    const result = await exec(
+      "grep -q '^yukizygisk ' /proc/modules 2>/dev/null && echo lkm || { [ -e /sys/module/yukizygisk ] && echo builtin || echo unknown; }",
+    );
+    const value = output(result);
+    return value === "lkm" || value === "builtin" ? value : "unknown";
+  },
+
   async getModuleMeta() {
     const result = await exec(`cat '${shellEscape(PATHS.MODULE)}/module.prop' 2>/dev/null`);
     if (result.errno !== 0) throw commandError(result, "failed to read module metadata");
@@ -411,5 +425,8 @@ export const api = {
       if (!moduleMeta) moduleMeta = await backend.getModuleMeta();
       return moduleMeta;
     });
+  },
+  getModuleDeployment(): Promise<ModuleDeployment> {
+    return readOnce("deployment", () => backend.getModuleDeployment());
   },
 };

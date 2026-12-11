@@ -111,7 +111,7 @@ export function statusPresentation(status: Status, ready: boolean, t: Translate)
       tone: "success",
       icon: "shield-check",
       title: t("status.running"),
-      description: describe(status.abi),
+      description: describe(t("status.runningDesc")),
     };
   return {
     tone: "danger",

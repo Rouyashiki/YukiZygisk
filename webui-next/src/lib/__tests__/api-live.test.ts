@@ -83,6 +83,22 @@ test("status normalization follows the yzctl exit code", async () => {
   assert.equal(status.policy?.reboot_required, false);
 });
 
+test("module deployment follows the loaded kernel module", async () => {
+  for (const [stdout, expected] of [
+    ["lkm\n", "lkm"],
+    ["builtin\n", "builtin"],
+    ["unknown\n", "unknown"],
+    ["", "unknown"],
+  ] as const) {
+    reply = [0, stdout, ""];
+    assert.equal(await api.getModuleDeployment(), expected);
+  }
+  assert.match(commands.at(-1) ?? "", /\/proc\/modules/);
+
+  reply = [1, "", "denied"];
+  assert.equal(await api.getModuleDeployment(), "unknown");
+});
+
 test("configuration and reload go through yzctl with quoted arguments", async () => {
   reply = [0, JSON.stringify({ denylist_mode: 2 }), ""];
   const saved = await api.saveConfig({ denylist_mode: 2 });
