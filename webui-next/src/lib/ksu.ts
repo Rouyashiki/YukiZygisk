@@ -25,10 +25,16 @@ interface KsuBridge {
   enableInsets?(enabled: boolean): void;
   fullScreen?(enabled: boolean): void;
   toast?(message: string): void;
+  openExternal?(url: string): void;
+}
+
+interface KsuDownloadBridge {
+  openExternal?(url: string): void;
 }
 
 declare global {
   var ksu: KsuBridge | undefined;
+  var ksu_download: KsuDownloadBridge | undefined;
 }
 
 const store = globalThis as unknown as Record<string, unknown>;
@@ -111,4 +117,28 @@ export function toast(message: string): void {
     return;
   }
   console.log(`[toast] ${message}`);
+}
+
+export function openExternal(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+
+  const download = globalThis.ksu_download;
+  if (download && typeof download.openExternal === "function") {
+    download.openExternal(parsed.href);
+    return true;
+  }
+
+  const bridge = host();
+  if (bridge && typeof bridge.openExternal === "function") {
+    bridge.openExternal(parsed.href);
+    return true;
+  }
+
+  return false;
 }

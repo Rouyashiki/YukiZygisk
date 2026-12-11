@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { openExternal } from "../lib/ksu";
 import { t } from "../lib/translate";
 
 interface WallContributor {
@@ -238,7 +239,6 @@ function onPointerDown(event: PointerEvent): void {
   if (event.pointerType === "mouse" && event.button !== 0) return;
   cancelAnimationFrame(frame);
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  viewport.value?.setPointerCapture(event.pointerId);
   if (pointers.size === 1) {
     dragging.value = true;
     moved = 0;
@@ -291,6 +291,9 @@ function onPointerMove(event: PointerEvent): void {
   const before = [...pointers.values()];
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   applyGesture(before, [...pointers.values()]);
+  if (moved > 6 && !viewport.value?.hasPointerCapture(event.pointerId)) {
+    viewport.value?.setPointerCapture(event.pointerId);
+  }
 }
 
 function onPointerUp(event: PointerEvent): void {
@@ -367,11 +370,13 @@ function onWheel(event: WheelEvent): void {
   rawOffset = { x: offset.x, y: offset.y };
 }
 
-function onAvatarClick(event: MouseEvent): void {
+function onAvatarClick(event: MouseEvent, url: string): void {
   if (moved > 8) {
     event.preventDefault();
     event.stopPropagation();
+    return;
   }
+  if (openExternal(url)) event.preventDefault();
 }
 
 function bubble(position: Center): Center & { scale: number } {
@@ -451,7 +456,7 @@ onBeforeUnmount(() => {
             rel="noreferrer"
             draggable="false"
             :aria-label="contributor.login"
-            @click="onAvatarClick"
+            @click="onAvatarClick($event, contributor.profileUrl)"
           >
             <span class="wall-initial" aria-hidden="true">{{ contributor.login.slice(0, 1).toUpperCase() }}</span>
             <img :src="contributor.avatar" alt="" draggable="false" loading="lazy" />
@@ -460,7 +465,5 @@ onBeforeUnmount(() => {
       </div>
       <p class="contributor-hint">{{ t("about.contributorsHint") }}</p>
     </div>
-
-    <p class="contributor-names">{{ contributors.map((contributor) => contributor.login).join(" · ") }}</p>
   </section>
 </template>
