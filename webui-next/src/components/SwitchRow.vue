@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { ConfigKey } from "../lib/types";
 import { queueConfig, state } from "../store/webui";
+import ExpressiveSwitch from "./ExpressiveSwitch.vue";
 import Icon from "./Icon.vue";
-import Ripple from "./Ripple.vue";
 
 const props = defineProps<{
   configKey: ConfigKey;
@@ -15,18 +15,16 @@ const props = defineProps<{
 const selected = () => state.config[props.configKey] === true;
 const busy = () => state.pendingKeys.includes(props.configKey) || state.savingKeys.includes(props.configKey);
 
-function onChange(event: Event): void {
-  const { selected: next } = event.target as { selected?: boolean };
-  queueConfig(props.configKey, next === true);
+function onChange(checked: boolean): void {
+  queueConfig(props.configKey, checked);
 }
 </script>
 
 <template>
-  <label
+  <div
     class="setting-row"
-    :for="id"
     :data-setting="configKey"
-    :data-checked="String(selected())"
+    :data-checked="selected()"
     :aria-disabled="!state.configReady"
     :aria-busy="busy()"
   >
@@ -35,16 +33,12 @@ function onChange(event: Event): void {
       <strong :id="`label-${configKey}`">{{ title }}</strong>
       <small :id="`description-${configKey}`">{{ description }}</small>
     </span>
-    <md-switch
+    <ExpressiveSwitch
       :id="id"
-      :data-config="configKey"
-      :aria-labelledby="`label-${configKey}`"
-      :aria-describedby="`description-${configKey}`"
-      icons
-      :selected="selected()"
+      :label="title"
+      :checked="selected()"
       :disabled="!state.configReady"
       @change="onChange"
     />
-    <Ripple :disabled="!state.configReady" />
-  </label>
+  </div>
 </template>
