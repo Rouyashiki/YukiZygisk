@@ -51,3 +51,6 @@ __pycache__/
 
 # Telegram bot session (contains authorization data)
 scripts/.yzbot_session
+
+# Agent session artifacts
+.openchamber/
