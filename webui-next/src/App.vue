@@ -33,10 +33,7 @@ onMounted(bootHost);
       </nav>
       <main id="main-scroll" class="main">
         <div class="content">
-          <AppBar
-            :title="state.tab === 'status' ? state.meta.name : t(`nav.${state.tab}`)"
-            :aside="state.meta.version"
-          >
+          <AppBar :title="state.tab === 'status' ? state.meta.name : t(`nav.${state.tab}`)">
             <template v-if="state.tab === 'status' || state.tab === 'modules'" #actions>
               <button
                 type="button"

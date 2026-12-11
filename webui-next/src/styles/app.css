@@ -65,7 +65,6 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 .app-bar { grid-row: 1; position: sticky; top: 0; z-index: 20; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; height: calc(120px + var(--inset-top) - 56px * var(--bar-progress, 0)); padding-top: var(--inset-top); background: var(--md-sys-color-surface-container); }
 .app-bar h1 { align-self: start; margin-top: calc(48px - 32px * var(--bar-progress, 0)); font-size: calc(36px - 14px * var(--bar-progress, 0)); line-height: calc(44px - 16px * var(--bar-progress, 0)); font-weight: 400; letter-spacing: -.25px; overflow-wrap: anywhere; }
 .app-bar-actions { display: flex; align-items: center; gap: 4px; align-self: start; margin-top: 16px; }
-.app-bar-aside { align-self: center; margin-top: 0; color: var(--md-sys-color-on-surface-variant); font-size: .75rem; line-height: 1.25rem; white-space: nowrap; }
 .view { min-width: 0; transform-origin: 50% 0; }
 .boot-shell { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
 .boot-panel { display: flex; align-items: center; gap: 16px; }
@@ -447,9 +446,6 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
   .bottom-nav { display: none; }
   .toast-stack { left: 108px; right: 20px; bottom: calc(24px + var(--inset-bottom)); }
   .runtime-overview { gap: 20px; padding: 26px; }
-}
-@media (max-width: 359px) {
-  .app-bar-aside { display: none; }
 }
 @media (max-width: 399px) {
   .content { padding-inline: 12px; }
