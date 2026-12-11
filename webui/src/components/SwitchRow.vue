@@ -28,7 +28,7 @@ function onRowClick(event: MouseEvent): void {
 
 <template>
   <div
-    class="setting-row has-detail"
+    class="setting-row"
     :data-setting="configKey"
     :data-checked="selected()"
     :aria-disabled="!state.configReady"

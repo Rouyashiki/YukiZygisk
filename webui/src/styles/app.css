@@ -265,7 +265,6 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
   transition: transform var(--motion-short) var(--motion-spring), border-radius var(--motion-medium) var(--motion-spring), background-color var(--motion-medium) ease;
 }
 .setting-icon { display: grid; place-items: center; width: 20px; height: 20px; flex: 0 0 20px; color: var(--md-sys-color-on-surface-variant); transition: background-color var(--motion-medium) ease, color var(--motion-medium) ease; }
-.setting-row.has-detail .setting-icon { align-self: flex-start; margin-top: 1px; }
 .setting-row > .icon { color: var(--md-sys-color-on-surface-variant); }
 .setting-list > :first-child { border-top-left-radius: 16px; border-top-right-radius: 16px; }
 .setting-list > :last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
