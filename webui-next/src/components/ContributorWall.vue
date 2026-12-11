@@ -425,8 +425,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="section contributor-section">
     <div class="section-heading contributor-heading">
-      <h2>{{ t("about.contributors") }}</h2>
-      <span class="contributor-count">{{ contributors.length }}</span>
+      <h2>{{ t("about.contributors") }} <span class="section-count">· {{ contributors.length }}</span></h2>
     </div>
 
     <div class="contributor-card">
@@ -463,7 +462,6 @@ onBeforeUnmount(() => {
           </a>
         </div>
       </div>
-      <p class="contributor-hint">{{ t("about.contributorsHint") }}</p>
     </div>
   </section>
 </template>

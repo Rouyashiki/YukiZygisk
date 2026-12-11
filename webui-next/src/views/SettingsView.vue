@@ -129,16 +129,6 @@ function onContrast(value: string): void {
     />
   </SettingsGroup>
 
-  <SettingsGroup :title="t('settings.diagnostics')">
-    <SwitchRow
-      config-key="dmesg_log"
-      id="setting-dmesg"
-      icon="logs"
-      :title="t('settings.dmesg')"
-      :description="t('settings.dmesgDesc')"
-    />
-  </SettingsGroup>
-
   <SettingsGroup :title="t('settings.appearance')">
     <ChoiceRow
       id="theme-select"
@@ -178,6 +168,16 @@ function onContrast(value: string): void {
       :value="colorProfile.contrast"
       :options="['standard', 'medium', 'high'].map((value) => ({ value, label: t(`color.${value}`) }))"
       @select="onContrast"
+    />
+  </SettingsGroup>
+
+  <SettingsGroup :title="t('settings.diagnostics')">
+    <SwitchRow
+      config-key="dmesg_log"
+      id="setting-dmesg"
+      icon="logs"
+      :title="t('settings.dmesg')"
+      :description="t('settings.dmesgDesc')"
     />
   </SettingsGroup>
 </template>

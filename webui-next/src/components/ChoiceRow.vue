@@ -131,6 +131,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
     ref="trigger"
     type="button"
     class="setting-row choice-menu-trigger"
+    :class="{ 'has-detail': detail }"
     :data-setting="setting"
     :disabled="disabled"
     :aria-disabled="disabled"

@@ -33,14 +33,16 @@ const credits = [
 </script>
 
 <template>
-  <div class="about-identity">
-    <img :src="iconPath" alt="">
-    <div>
-      <h2>YukiZygisk</h2>
-      <p>{{ state.meta.version }} · {{ state.status.abi }}</p>
+  <div class="about-card">
+    <div class="about-identity">
+      <img :src="iconPath" alt="">
+      <div>
+        <h2>YukiZygisk</h2>
+        <p>{{ state.meta.version }} · {{ state.status.abi }}</p>
+      </div>
     </div>
+    <p class="about-description">{{ t("about.description") }}</p>
   </div>
-  <p class="about-description">{{ t("about.description") }}</p>
 
   <ContributorWall v-if="contributors.length" :contributors="contributors" />
 
