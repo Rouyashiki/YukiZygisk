@@ -54,3 +54,6 @@ scripts/.yzbot_session
 
 # Agent session artifacts
 .openchamber/
+
+# Local research and handoff notes
+/.local/
