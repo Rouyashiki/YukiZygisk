@@ -61,7 +61,7 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 .side-nav { display: none; }
 .main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .main::-webkit-scrollbar { display: none; }
-.content { display: grid; grid-template-rows: calc(120px + var(--inset-top)); align-content: start; row-gap: 0; width: 100%; max-width: 68rem; margin: 0 auto; padding: 0 16px 24px; }
+.content { display: grid; grid-template-rows: calc(120px + var(--inset-top)); align-content: start; row-gap: 0; width: 100%; max-width: 68rem; min-height: calc(100% + 56px); margin: 0 auto; padding: 0 16px 24px; }
 .app-bar { grid-row: 1; position: sticky; top: 0; z-index: 20; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; height: calc(120px + var(--inset-top) - 56px * var(--bar-progress, 0)); padding-top: var(--inset-top); background: var(--md-sys-color-surface-container); }
 .app-bar h1 { align-self: start; margin-top: calc(48px - 32px * var(--bar-progress, 0)); font-size: calc(36px - 14px * var(--bar-progress, 0)); line-height: calc(44px - 16px * var(--bar-progress, 0)); font-weight: 400; letter-spacing: -.25px; overflow-wrap: anywhere; }
 .app-bar-actions { display: flex; align-items: center; gap: 4px; align-self: start; margin-top: 16px; }

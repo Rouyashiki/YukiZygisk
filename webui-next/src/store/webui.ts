@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { nextTick, reactive } from "vue";
 import { animateSurface } from "../lib/animation";
 import {
   api,
@@ -164,7 +164,9 @@ export function setTab(tab: TabId): void {
   state.scrollPositions[state.tab] = scroller?.scrollTop ?? 0;
   state.tab = tab;
   void animateSurface(document.getElementById(`view-${tab}`));
-  scroller?.scrollTo({ top: state.scrollPositions[tab] || 0, behavior: "instant" });
+  void nextTick().then(() =>
+    scroller?.scrollTo({ top: state.scrollPositions[tab] || 0, behavior: "instant" }),
+  );
   schedulePoll();
 }
 
