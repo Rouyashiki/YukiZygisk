@@ -223,8 +223,9 @@ export const translations: Record<Language, Record<string, string>> = {
     "about.dependencies": "Dependencies",
     "about.project": "Project",
     "about.credits": "Thanks",
-    "about.creditsBody":
-      "Created by Rouyashiki Developers. Thanks to KernelSU and the MIT-licensed KOWX712/ksu-webui-demo WebUI bridge.",
+    "about.contributors": "Main contributors",
+    "about.wallRegion": "Contributor wall",
+    "about.contributorsHint": "Drag or pinch to explore, tap an avatar to open the profile.",
   },
   "zh-CN": {
     "settings.fixedPolicy": "固定 SELinux 策略",
@@ -418,7 +419,8 @@ export const translations: Record<Language, Record<string, string>> = {
     "about.dependencies": "依赖",
     "about.project": "项目",
     "about.credits": "感谢名单",
-    "about.creditsBody":
-      "项目由 Rouyashiki Developers 创建。感谢 KernelSU，以及基于 MIT 许可的 KOWX712/ksu-webui-demo WebUI 桥接实现。",
+    "about.contributors": "主要贡献者",
+    "about.wallRegion": "贡献者墙",
+    "about.contributorsHint": "拖动或双指缩放浏览，点击头像打开主页。",
   },
 };
