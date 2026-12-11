@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 
 const props = defineProps<{
@@ -123,6 +123,10 @@ function onMenuKeydown(event: KeyboardEvent): void {
     close();
     return;
   }
+  if (event.key === "Tab") {
+    close(false);
+    return;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
@@ -146,8 +150,41 @@ function onDocumentPointerDown(event: PointerEvent): void {
   close(false);
 }
 
+const dismiss = () => close(false);
+
+function onVisibilityChange(): void {
+  if (document.hidden)
+    close(false);
+}
+
+function onDocumentScroll(event: Event): void {
+  const target = event.target as Node | null;
+  if (target && menu.value?.contains(target))
+    return;
+  close(false);
+}
+
+function setDismissListeners(active: boolean): void {
+  if (active) {
+    window.addEventListener("popstate", dismiss);
+    window.addEventListener("resize", dismiss);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("scroll", onDocumentScroll, { capture: true, passive: true });
+    return;
+  }
+  window.removeEventListener("popstate", dismiss);
+  window.removeEventListener("resize", dismiss);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  document.removeEventListener("scroll", onDocumentScroll, { capture: true });
+}
+
+watch(open, (isOpen) => setDismissListeners(isOpen));
+
 onMounted(() => document.addEventListener("pointerdown", onDocumentPointerDown, true));
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPointerDown, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  setDismissListeners(false);
+});
 </script>
 
 <template>
