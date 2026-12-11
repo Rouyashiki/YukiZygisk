@@ -6,8 +6,12 @@ const props = defineProps<{
   id: string;
   icon: string;
   label: string;
+  detail?: string;
   value: string;
-  options: readonly { value: string; label: string }[];
+  options: readonly { value: string; label: string; shortLabel?: string }[];
+  setting?: string;
+  disabled?: boolean;
+  busy?: boolean;
 }>();
 
 const emit = defineEmits<{ select: [value: string] }>();
@@ -20,7 +24,10 @@ const activeIndex = ref(0);
 const trigger = ref<HTMLButtonElement>();
 const menu = ref<HTMLElement>();
 
-const current = computed(() => props.options.find((option) => option.value === props.value)?.label ?? "");
+const current = computed(() => {
+  const option = props.options.find((entry) => entry.value === props.value);
+  return option ? (option.shortLabel ?? option.label) : "";
+});
 const activeId = computed(() => `${props.id}-option-${activeIndex.value}`);
 
 function show(x: number, y: number, keyboard: boolean): void {
@@ -75,6 +82,8 @@ function choose(value: string): void {
 }
 
 function onTriggerClick(event: MouseEvent): void {
+  if (props.disabled)
+    return;
   if (open.value) {
     close(false);
     return;
@@ -122,13 +131,20 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
     ref="trigger"
     type="button"
     class="setting-row choice-menu-trigger"
+    :data-setting="setting"
+    :disabled="disabled"
+    :aria-disabled="disabled"
+    :aria-busy="busy"
     :aria-haspopup="'listbox'"
     :aria-expanded="open"
     :aria-labelledby="`${id}-label`"
     @click="onTriggerClick"
   >
     <span class="setting-icon"><Icon :name="icon" /></span>
-    <span class="row-copy"><strong :id="`${id}-label`">{{ label }}</strong></span>
+    <span class="row-copy">
+      <strong :id="`${id}-label`">{{ label }}</strong>
+      <small v-if="detail">{{ detail }}</small>
+    </span>
     <span class="setting-value">{{ current }}</span>
     <Icon name="chevron-down" class="chevron" />
   </button>

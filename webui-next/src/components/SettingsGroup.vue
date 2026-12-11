@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import SettingsList from "./SettingsList.vue";
-
 defineProps<{ title: string }>();
 </script>
 
@@ -8,8 +6,9 @@ defineProps<{ title: string }>();
   <section class="settings-group">
     <div class="settings-group-heading">
       <h2>{{ title }}</h2>
-      <slot name="trailing" />
     </div>
-    <SettingsList :label="title"><slot /></SettingsList>
+    <div class="setting-list" role="group" :aria-label="title">
+      <slot />
+    </div>
   </section>
 </template>
