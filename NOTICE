@@ -83,28 +83,27 @@ Third-party components
     Source Project under its original BSD license. Copyright (c) 2019 The
     Android Open Source Project. The complete notice is retained in
     userspace/zygisk/third_party/yukiconnector/third_party/yukilinker/src/arch/arm64/tlsdesc.S.
-  - The WebUI bridge and static frontend structure are adapted from
+  - The WebUI bridge and frontend structure are adapted from
     KOWX712/ksu-webui-demo under the MIT License. Copyright (c) 2025 KOWX712.
     The license is retained in webui/LICENSE in the source tree; generated
     packages do not carry standalone license files.
-  - Material Web 2.5.0 is by Google LLC and is distributed under Apache-2.0.
-    Its selected components are bundled in webui/assets/material.js with
-    their original copyright notices. The complete license is included in
-    webui/assets/LICENSE.material. Source: https://github.com/material-components/material-web
-  - The Material Web bundle includes Lit and its supporting packages by
-    Google LLC under BSD-3-Clause, and tslib by Microsoft Corporation under
-    0BSD. Their licenses are included in webui/assets/LICENSE.lit and
-    webui/assets/LICENSE.tslib. Sources: https://github.com/lit/lit and
-    https://github.com/microsoft/tslib
+  - The WebUI is built with Vue 3.5.47 by Evan You under the MIT License.
+    Its compiled runtime is bundled in the WebUI build output. The complete
+    license is included in webui/licenses/LICENSE.vue.
+    Source: https://github.com/vuejs/core
+  - The WebUI bundles Material Color Utilities 0.4.0 by Google LLC under
+    Apache-2.0. The complete license is included in
+    webui/licenses/LICENSE.material-color-utilities.
+    Source: https://github.com/material-foundation/material-color-utilities
   - The WebUI icon sprite uses Lucide 1.49.0 under ISC. Copyright (c) 2026
     Lucide Icons and Contributors. Included Feather-derived icons retain
     the MIT License. Copyright (c) 2013-present Cole Bemis. Both original
-    licenses are included in webui/assets/LICENSE.lucide.
+    licenses are included in webui/licenses/LICENSE.lucide.
     Source: https://github.com/lucide-icons/lucide
   - The Zygote Adb icon is from AndroidX Compose Material Icons 1.7.8.
     Copyright 2025 The Android Open Source Project. Apache-2.0.
-    Its source and attribution are retained in tools/webui/icons/adb.svg;
-    the complete license is included in webui/assets/LICENSE.material.
+    Its source and attribution are retained in webui/src/assets/adb.svg;
+    the complete license is included in webui/licenses/LICENSE.material.
     Source: androidx.compose.material:material-icons-extended-android:1.7.8,
     commonMain/androidx/compose/material/icons/filled/Adb.kt.
 

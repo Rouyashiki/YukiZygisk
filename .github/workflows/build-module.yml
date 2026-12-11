@@ -36,18 +36,33 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: tools/webui/package-lock.json
+          cache: pnpm
+          cache-dependency-path: webui/pnpm-lock.yaml
 
-      - name: Bundle module WebUI
-        working-directory: tools/webui
+      - name: Install WebUI dependencies
+        working-directory: webui
+        run: pnpm install --frozen-lockfile
+
+      - name: Check module WebUI
+        working-directory: webui
         run: |
-          npm ci --include=dev --no-audit --no-fund
-          npm run bundle
+          pnpm lint
+          pnpm test
+
+      - name: Build module WebUI
+        working-directory: webui
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm build
 
   prepare-viola:
     name: Prepare public Viola build context
@@ -227,12 +242,17 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: tools/webui/package-lock.json
+          cache: pnpm
+          cache-dependency-path: webui/pnpm-lock.yaml
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -282,6 +302,7 @@ jobs:
 
       - name: Sign and verify all-KMI module package
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           VIOLA_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |

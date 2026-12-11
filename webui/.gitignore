@@ -1,5 +1,4 @@
 node_modules/
-dist/
 public/avatars/
 public/contributors.json
 .env*.local

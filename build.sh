@@ -57,7 +57,7 @@ YukiZygisk local build and module packager.
 Usage:
   ./build.sh [prepare|viola|package|kernel|daemon|ctl|payloads|webui|clean] [options]
 
-WebUI packaging requires Node.js 24 and npm (also available as ./build.sh webui).
+WebUI packaging requires Node.js 24 and pnpm (also available as ./build.sh webui).
 
 Options:
   -k, --kmi KMI              Build/package one DDK target (default: .ddk-version)
@@ -578,13 +578,12 @@ stage_payloads() {
 }
 
 build_webui() {
-	need_cmd node
-	need_cmd npm
-	info "Bundle module WebUI"
+	need_cmd pnpm
+	info "Build module WebUI"
 	(
-		cd "$PROJECT_ROOT/tools/webui"
-		npm ci --include=dev --no-audit --no-fund
-		npm run bundle
+		cd "$PROJECT_ROOT/webui"
+		pnpm install --frozen-lockfile
+		pnpm build
 	)
 }
 

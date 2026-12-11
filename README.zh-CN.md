@@ -1,6 +1,6 @@
 # YukiZygisk
 
-<img align="right" src="webui/icon.svg" width="220" alt="YukiZygisk logo">
+<img align="right" src="webui/public/icon.svg" width="220" alt="YukiZygisk logo">
 
 [English](README.md) | **简体中文**
 
