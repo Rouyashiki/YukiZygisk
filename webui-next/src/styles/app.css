@@ -303,7 +303,11 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .color-seed:focus-visible .color-swatch { box-shadow: 0 0 0 2px var(--md-sys-color-surface-bright), 0 0 0 4px var(--md-sys-color-primary); }
 .choice-menu-trigger { width: 100%; text-align: left; }
 .setting-value { max-width: 45%; color: var(--md-sys-color-on-surface-variant); font-size: .875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.choice-menu { position: fixed; z-index: 120; display: grid; gap: 2px; min-width: 120px; max-width: min(288px, calc(100vw - 32px)); max-height: min(304px, calc(100dvh - 32px)); padding: 4px; overflow: auto; overscroll-behavior: contain; border-radius: 24px; background: var(--md-sys-color-surface-container-low); box-shadow: 0 2px 10px #00000033; }
+.choice-menu { position: fixed; z-index: 120; display: grid; gap: 2px; min-width: 120px; max-width: min(288px, calc(100vw - 32px)); max-height: calc(100dvh - 16px); padding: 4px; overflow: auto; overscroll-behavior: contain; border-radius: 24px; background: var(--md-sys-color-surface-container-low); box-shadow: 0 2px 10px #00000033; }
+/* Fast effects and fast spatial springs from the M3 motion scheme. */
+.menu-enter-active, .menu-leave-active { transition: opacity 170ms linear(0, 0.072, 0.218, 0.377, 0.521, 0.641, 0.736, 0.809, 0.863, 0.903, 0.932, 0.952, 0.967, 0.977, 0.984, 0.989, 0.993, 0.995, 0.997, 0.998, 0.998, 0.999, 0.999, 1, 1), transform 236ms linear(0, 0.054, 0.175, 0.318, 0.458, 0.584, 0.689, 0.774, 0.84, 0.89, 0.926, 0.952, 0.97, 0.982, 0.99, 0.996, 0.999, 1, 1.001, 1.001, 1.002, 1.001, 1.001, 1.001, 1.001); }
+.menu-enter-from, .menu-leave-to { opacity: 0; transform: scale(0.8); }
+.menu-leave-active { pointer-events: none; }
 .choice-menu-item { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border-radius: 4px; background: none; color: var(--md-sys-color-on-surface); font-size: .9375rem; text-align: left; }
 .choice-menu-item .icon { width: 18px; height: 18px; flex: 0 0 18px; }
 .choice-menu-item[aria-selected="true"] { border-radius: 999px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
