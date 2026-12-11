@@ -5,7 +5,13 @@ defineProps<{
   icon: string;
   label: string;
   value: string;
-  options: readonly { value: string; label: string; primary: string; container: string }[];
+  options: readonly {
+    value: string;
+    label: string;
+    primary?: string;
+    container?: string;
+    system?: boolean;
+  }[];
 }>();
 
 const emit = defineEmits<{ select: [value: string] }>();
@@ -25,10 +31,10 @@ const emit = defineEmits<{ select: [value: string] }>();
         :aria-checked="value === option.value"
         :aria-label="option.label"
         :title="option.label"
-        :style="{ '--swatch': option.primary, '--swatch-container': option.container }"
+        :style="option.system ? undefined : { '--swatch': option.primary, '--swatch-container': option.container }"
         @click="emit('select', option.value)"
       >
-        <span class="color-swatch" />
+        <span class="color-swatch" :class="{ system: option.system }" />
       </button>
     </div>
   </div>
