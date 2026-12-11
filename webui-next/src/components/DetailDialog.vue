@@ -18,7 +18,6 @@ import {
 } from "../lib/view-model";
 import { closeDetail, showDialog, state } from "../store/webui";
 import CrashEvidenceBlock from "./CrashEvidenceBlock.vue";
-import Icon from "./Icon.vue";
 import InfoList from "./InfoList.vue";
 import NativeRecord from "./NativeRecord.vue";
 import StateBadge from "./StateBadge.vue";
@@ -114,9 +113,6 @@ watch(() => state.dialog.open, (open) => {
   >
     <div class="dialog-header">
       <h2 id="dialog-title">{{ title }}</h2>
-      <md-icon-button :aria-label="t('common.close')" :title="t('common.close')" @click="closeDetail()">
-        <Icon name="x" />
-      </md-icon-button>
     </div>
     <div id="dialog-body" class="dialog-body">
       <template v-if="target?.type === 'policy'">
@@ -173,6 +169,9 @@ watch(() => state.dialog.open, (open) => {
           <NativeRecord :record="record" />
         </div>
       </template>
+    </div>
+    <div class="dialog-actions">
+      <md-text-button @click="closeDetail()">{{ t("common.close") }}</md-text-button>
     </div>
   </dialog>
 </template>

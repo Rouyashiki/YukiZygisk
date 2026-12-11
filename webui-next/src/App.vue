@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
+import AppBar from "./components/AppBar.vue";
 import DetailDialog from "./components/DetailDialog.vue";
 import Icon from "./components/Icon.vue";
 import Ripple from "./components/Ripple.vue";
@@ -31,15 +32,14 @@ onMounted(bootHost);
           <span class="nav-label">{{ t(`nav.${tab.id}`) }}</span>
         </button>
       </nav>
-      <main class="page">
-        <div class="page-heading">
-          <h1 id="page-title">{{ t(`nav.${state.tab}`) }}</h1>
-          <small id="page-version">{{ state.meta.version }}</small>
+      <main id="main-scroll" class="main">
+        <div class="content">
+          <AppBar :title="t(`nav.${state.tab}`)" :aside="state.meta.version" />
+          <div v-show="state.tab === 'status'" id="view-status" class="view"><StatusView /></div>
+          <div v-show="state.tab === 'modules'" id="view-modules" class="view"><ModulesView /></div>
+          <div v-show="state.tab === 'settings'" id="view-settings" class="view"><SettingsView /></div>
+          <div v-show="state.tab === 'about'" id="view-about" class="view"><AboutView /></div>
         </div>
-        <div v-show="state.tab === 'status'" id="view-status" class="view"><StatusView /></div>
-        <div v-show="state.tab === 'modules'" id="view-modules" class="view"><ModulesView /></div>
-        <div v-show="state.tab === 'settings'" id="view-settings" class="view"><SettingsView /></div>
-        <div v-show="state.tab === 'about'" id="view-about" class="view"><AboutView /></div>
       </main>
     </div>
     <nav class="bottom-nav" :aria-label="t('nav.status')">
