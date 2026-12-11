@@ -1,11 +1,29 @@
 <script setup lang="ts">
-import InfoList from "../components/InfoList.vue";
+import { onMounted, ref } from "vue";
+import ContributorWall from "../components/ContributorWall.vue";
 import Section from "../components/Section.vue";
 import SettingsRow from "../components/SettingsRow.vue";
 import { t } from "../lib/translate";
 import { state } from "../store/webui";
 
 const iconPath = "./icon.svg";
+
+interface Contributor {
+  login: string;
+  profileUrl: string;
+  avatar: string;
+}
+
+const contributors = ref<Contributor[]>([]);
+
+onMounted(() => {
+  fetch("contributors.json")
+    .then((response) => (response.ok ? response.json() : []))
+    .then((data: unknown) => {
+      if (Array.isArray(data)) contributors.value = data as Contributor[];
+    })
+    .catch(() => undefined);
+});
 
 const credits = [
   { href: "https://github.com/tiann/KernelSU", title: "KernelSU", subtitle: "GPL-3.0" },
@@ -24,6 +42,8 @@ const credits = [
   </div>
   <p class="about-description">{{ t("about.description") }}</p>
 
+  <ContributorWall v-if="contributors.length" :contributors="contributors" />
+
   <Section :title="t('about.project')">
     <div class="setting-list">
       <SettingsRow
@@ -32,6 +52,11 @@ const credits = [
         title="Rouyashiki / YukiZygisk"
         :detail="`${t('about.author')}: ${state.meta.author}`"
         chevron
+      />
+      <SettingsRow
+        icon="shield-check"
+        :title="t('about.license')"
+        detail="Apache-2.0 / GPL-2.0"
       />
     </div>
   </Section>
@@ -49,6 +74,4 @@ const credits = [
       />
     </div>
   </Section>
-
-  <InfoList :items="[{ label: t('about.license'), value: 'Apache-2.0 / GPL-2.0', icon: 'shield-check' }]" />
 </template>
