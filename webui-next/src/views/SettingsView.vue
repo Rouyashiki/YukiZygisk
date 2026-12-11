@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import ChoiceRow from "../components/ChoiceRow.vue";
-import Icon from "../components/Icon.vue";
-import SegmentedSection from "../components/SegmentedSection.vue";
+import SaveStatus from "../components/SaveStatus.vue";
+import SettingsGroup from "../components/SettingsGroup.vue";
 import SettingsRow from "../components/SettingsRow.vue";
 import SwitchRow from "../components/SwitchRow.vue";
+import SwatchRow from "../components/SwatchRow.vue";
 import { policyModeText } from "../lib/status";
 import { language, setLanguage, t } from "../lib/translate";
 import { SCHEMES, SEEDS, seedSwatch, type Contrast, type SchemeName, type Seed } from "../lib/color-profile";
@@ -15,12 +16,41 @@ import { openDetail, queueConfig, refreshData, state } from "../store/webui";
 import { LANGUAGE_OPTIONS, type Language } from "../lib/i18n";
 
 const THEMES: ThemePreference[] = ["system", "light", "dark"];
-const DENYLIST_NAMES = ["Off", "Skip", "Revert"];
 
-const seedOptions = (Object.keys(SEEDS) as Seed[]).map((seed) => ({ seed, ...seedSwatch(seed) }));
+const seedOptions = computed(() =>
+  (Object.keys(SEEDS) as Seed[]).map((seed) => ({
+    value: seed,
+    label: t(`color.${seed}`),
+    ...seedSwatch(seed),
+  })),
+);
 
-function onSeed(seed: Seed): void {
-  setColorProfile({ ...colorProfile.value, seed });
+const denylistOptions = computed(() => [
+  { value: "0", label: t("settings.denylistOff"), shortLabel: t("settings.denylistOffShort") },
+  { value: "1", label: t("settings.denylistSkip"), shortLabel: t("settings.denylistSkipShort") },
+  { value: "2", label: t("settings.denylistRevert"), shortLabel: t("settings.denylistRevertShort") },
+]);
+const denylistValue = computed(() => String(state.config.denylist_mode));
+
+const policyText = computed(() =>
+  policyModeText({ status: { policy: state.status.policy }, config: state.config, configReady: state.configReady }, t),
+);
+const denylistDescription = computed(() =>
+  t("settings.denylistDesc", "", { root: rootImplLabel(state.status) }),
+);
+
+function busy(key: ConfigKey): boolean {
+  return state.pendingKeys.includes(key) || state.savingKeys.includes(key);
+}
+
+function onDenylist(value: string): void {
+  const mode = Number(value) as DenylistMode;
+  if (mode !== state.config.denylist_mode)
+    queueConfig("denylist_mode", mode);
+}
+
+function onSeed(value: string): void {
+  setColorProfile({ ...colorProfile.value, seed: value as Seed });
 }
 
 function onScheme(value: string): void {
@@ -30,48 +60,6 @@ function onScheme(value: string): void {
 function onContrast(value: string): void {
   setColorProfile({ ...colorProfile.value, contrast: value as Contrast });
 }
-
-const saveLabel = computed(() =>
-  state.saving || state.pendingKeys.length ? "saving" : (state.savePhase as string)
-);
-const saveIcon = computed(() =>
-  saveLabel.value === "saving" ? "loader-circle" : saveLabel.value === "error" ? "circle-alert" : "check"
-);
-const policyText = computed(() =>
-  policyModeText({ status: { policy: state.status.policy }, config: state.config, configReady: state.configReady }, t)
-);
-const denylistDescription = computed(() =>
-  t("settings.denylistDesc", "", { root: rootImplLabel(state.status) })
-);
-const saveText = computed(() =>
-  t(saveLabel.value === "error" ? "settings.saveFailed" : `settings.${saveLabel.value}`)
-);
-
-function busy(key: ConfigKey): boolean {
-  return state.pendingKeys.includes(key) || state.savingKeys.includes(key);
-}
-
-function onDenylist(value: DenylistMode): void {
-  if (value !== state.config.denylist_mode)
-    queueConfig("denylist_mode", value);
-}
-
-function onDenylistKeydown(event: KeyboardEvent): void {
-  const button = (event.target as HTMLElement).closest<HTMLElement>("[data-denylist-mode]");
-  if (!button || (button as HTMLButtonElement).disabled)
-    return;
-  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
-    return;
-  event.preventDefault();
-  const current = Number(button.dataset.denylistMode);
-  const next = (event.key === "Home"
-    ? 0
-    : event.key === "End"
-      ? 2
-      : (current + (["ArrowLeft", "ArrowUp"].includes(event.key) ? 2 : 1)) % 3) as DenylistMode;
-  document.querySelector<HTMLButtonElement>(`[data-denylist-mode="${next}"]`)?.focus();
-  onDenylist(next);
-}
 </script>
 
 <template>
@@ -80,15 +68,9 @@ function onDenylistKeydown(event: KeyboardEvent): void {
     <button type="button" class="text-button" @click="refreshData({ manual: true })">{{ t("common.retry") }}</button>
   </div>
 
-  <SegmentedSection :title="t('settings.runtime')">
-    <template #trailing>
-      <span id="save-status" class="save-status" :class="{ error: state.savePhase === 'error' }" role="status">
-        <template v-if="saveLabel">
-          <Icon :name="saveIcon" :class-name="saveLabel === 'saving' ? 'spinning' : ''" />
-          <span>{{ saveText }}</span>
-        </template>
-      </span>
-    </template>
+  <SaveStatus />
+
+  <SettingsGroup :title="t('settings.runtime')">
     <SwitchRow
       config-key="anonymous_memory"
       id="setting-anonymous-memory"
@@ -117,9 +99,9 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :title="t('settings.disableNativeModules')"
       :description="t('settings.disableNativeModulesDesc')"
     />
-  </SegmentedSection>
+  </SettingsGroup>
 
-  <SegmentedSection :title="t('settings.fixedPolicy')">
+  <SettingsGroup :title="t('settings.policy')">
     <SwitchRow
       config-key="fixed_sepolicy"
       id="setting-fixed-policy"
@@ -127,50 +109,19 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :title="t('settings.fixedPolicy')"
       :description="t('settings.fixedPolicyDesc')"
     />
-    <div class="setting-row">
-      <div class="row-copy"><small id="policy-mode-state">{{ policyText }}</small></div>
-    </div>
-  </SegmentedSection>
-
-  <SegmentedSection :title="t('settings.hiding')">
-    <SettingsRow
-      class="choice-row"
+    <SettingsRow icon="info" :title="t('settings.policyStateLabel')" :detail="policyText" />
+    <ChoiceRow
+      id="denylist-mode"
       icon="shield-alert"
-      :title="t('settings.denylistMode')"
+      :label="t('settings.denylistMode')"
       :detail="denylistDescription"
-      :checked="state.config.denylist_mode !== 0"
-      data-setting="denylist_mode"
-      :aria-disabled="!state.configReady"
-      :aria-busy="busy('denylist_mode')"
-    >
-      <template #trailing>
-      <div
-        id="denylist-mode"
-        class="segmented connected-choice"
-        role="radiogroup"
-        aria-labelledby="denylist-label"
-        @keydown="onDenylistKeydown"
-      >
-        <button
-          v-for="(name, value) in DENYLIST_NAMES"
-          :key="name"
-          type="button"
-          role="radio"
-          :data-denylist-mode="value"
-          :aria-checked="state.config.denylist_mode === value"
-          :aria-pressed="state.config.denylist_mode === value"
-          :aria-label="t(`settings.denylist${name}`)"
-          :title="t(`settings.denylist${name}`)"
-          :disabled="!state.configReady"
-          :tabindex="state.config.denylist_mode === value ? 0 : -1"
-          @click="onDenylist(value as DenylistMode)"
-        >
-          <span class="segment-check"><Icon name="check" /></span>
-          <span class="segment-label">{{ t(`settings.denylist${name}Short`) }}</span>
-        </button>
-      </div>
-      </template>
-    </SettingsRow>
+      :value="denylistValue"
+      :options="denylistOptions"
+      setting="denylist_mode"
+      :disabled="!state.configReady"
+      :busy="busy('denylist_mode')"
+      @select="onDenylist"
+    />
     <SettingsRow
       interactive
       chevron
@@ -179,9 +130,9 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :detail="rootImplLabel(state.status)"
       @click="openDetail({ type: 'policy' })"
     />
-  </SegmentedSection>
+  </SettingsGroup>
 
-  <SegmentedSection :title="t('settings.diagnostics')">
+  <SettingsGroup :title="t('settings.diagnostics')">
     <SwitchRow
       config-key="dmesg_log"
       id="setting-dmesg"
@@ -189,9 +140,9 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :title="t('settings.dmesg')"
       :description="t('settings.dmesgDesc')"
     />
-  </SegmentedSection>
+  </SettingsGroup>
 
-  <SegmentedSection :title="t('settings.appearance')">
+  <SettingsGroup :title="t('settings.appearance')">
     <ChoiceRow
       id="theme-select"
       icon="monitor"
@@ -208,26 +159,13 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :options="LANGUAGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))"
       @select="setLanguage($event as Language)"
     />
-    <div class="setting-row color-seed-row">
-      <span class="setting-icon"><Icon name="sun" /></span>
-      <div class="row-copy"><strong id="color-seed-label">{{ t("color.seed") }}</strong></div>
-      <div class="color-seeds" role="radiogroup" aria-labelledby="color-seed-label">
-        <button
-          v-for="option in seedOptions"
-          :key="option.seed"
-          type="button"
-          role="radio"
-          class="color-seed"
-          :aria-checked="colorProfile.seed === option.seed"
-          :aria-label="t(`color.${option.seed}`)"
-          :title="t(`color.${option.seed}`)"
-          :style="{ '--swatch': option.primary, '--swatch-container': option.container }"
-          @click="onSeed(option.seed)"
-        >
-          <span class="color-swatch" />
-        </button>
-      </div>
-    </div>
+    <SwatchRow
+      icon="sun"
+      :label="t('color.seed')"
+      :value="colorProfile.seed"
+      :options="seedOptions"
+      @select="onSeed"
+    />
     <ChoiceRow
       id="color-scheme"
       icon="sun"
@@ -244,5 +182,5 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       :options="['standard', 'medium', 'high'].map((value) => ({ value, label: t(`color.${value}`) }))"
       @select="onContrast"
     />
-  </SegmentedSection>
+  </SettingsGroup>
 </template>
