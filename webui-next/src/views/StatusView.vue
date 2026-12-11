@@ -41,7 +41,9 @@ const runtimeItems = computed(() => [
         state.lastUpdated ? `${t("status.lastUpdate")} ${state.lastUpdated}` : ""
       }}</span>
     </div>
-    <md-icon-button
+    <button
+      type="button"
+      class="icon-button"
       :class="{ spinning: state.refreshing }"
       :disabled="state.refreshing"
       :aria-label="t('common.refresh')"
@@ -49,7 +51,7 @@ const runtimeItems = computed(() => [
       @click="refreshData({ manual: true })"
     >
       <Icon name="refresh-cw" />
-    </md-icon-button>
+    </button>
   </div>
 
   <div v-if="state.status.safe_mode" class="alert warning">

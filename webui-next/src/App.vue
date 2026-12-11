@@ -3,7 +3,6 @@ import { onMounted } from "vue";
 import AppBar from "./components/AppBar.vue";
 import DetailDialog from "./components/DetailDialog.vue";
 import Icon from "./components/Icon.vue";
-import Ripple from "./components/Ripple.vue";
 import ToastStack from "./components/ToastStack.vue";
 import { t } from "./lib/translate";
 import { bootHost, selectTab, state, TABS } from "./store/webui";
@@ -28,7 +27,7 @@ onMounted(bootHost);
           :aria-current="tab.id === state.tab ? 'page' : undefined"
           @click="selectTab(tab.id)"
         >
-          <span class="nav-icon"><Icon :name="tab.icon" /><Ripple :html-for="`nav-side-${tab.id}`" /></span>
+          <span class="nav-icon"><Icon :name="tab.icon" /></span>
           <span class="nav-label">{{ t(`nav.${tab.id}`) }}</span>
         </button>
       </nav>
@@ -52,7 +51,7 @@ onMounted(bootHost);
         :aria-current="tab.id === state.tab ? 'page' : undefined"
         @click="selectTab(tab.id)"
       >
-        <span class="nav-icon"><Icon :name="tab.icon" /><Ripple :html-for="`nav-bottom-${tab.id}`" /></span>
+        <span class="nav-icon"><Icon :name="tab.icon" /></span>
         <span class="nav-label">{{ t(`nav.${tab.id}`) }}</span>
       </button>
     </nav>

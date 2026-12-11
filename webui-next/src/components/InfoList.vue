@@ -3,21 +3,25 @@ export interface InfoItem {
   label: string;
   value: string | number;
   code?: boolean;
+  icon?: string;
 }
 </script>
 
 <script setup lang="ts">
+import FactRow from "./FactRow.vue";
+
 defineProps<{ items: InfoItem[] }>();
 </script>
 
 <template>
   <dl class="info-list">
-    <div v-for="item in items" :key="item.label">
-      <dt>{{ item.label }}</dt>
-      <dd>
-        <code v-if="item.code">{{ item.value }}</code>
-        <template v-else>{{ item.value }}</template>
-      </dd>
-    </div>
+    <FactRow
+      v-for="item in items"
+      :key="item.label"
+      :icon="item.icon"
+      :label="item.label"
+      :detail="String(item.value)"
+      :code="item.code"
+    />
   </dl>
 </template>

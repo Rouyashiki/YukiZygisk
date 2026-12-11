@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import Icon from "../components/Icon.vue";
 import InfoList from "../components/InfoList.vue";
-import Ripple from "../components/Ripple.vue";
 import { t } from "../lib/translate";
 import { state } from "../store/webui";
 
@@ -39,7 +38,6 @@ const credits = [
           <small>{{ t("about.author") }}: {{ state.meta.author }}</small>
         </div>
         <Icon name="external-link" class="chevron" />
-        <Ripple />
       </a>
     </div>
   </section>
@@ -60,7 +58,6 @@ const credits = [
           <small>{{ credit.subtitle }}</small>
         </div>
         <Icon name="external-link" class="chevron" />
-        <Ripple />
       </a>
     </div>
   </section>

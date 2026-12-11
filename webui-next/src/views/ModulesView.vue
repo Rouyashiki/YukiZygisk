@@ -2,7 +2,6 @@
 import { computed, watch } from "vue";
 import EmptyState from "../components/EmptyState.vue";
 import Icon from "../components/Icon.vue";
-import Ripple from "../components/Ripple.vue";
 import Section from "../components/Section.vue";
 import SegmentButton from "../components/SegmentButton.vue";
 import StateBadge from "../components/StateBadge.vue";
@@ -132,7 +131,6 @@ watch(
             </template>
           </div>
           <Icon name="chevron-right" class="chevron" />
-          <Ripple />
         </button>
       </template>
       <EmptyState

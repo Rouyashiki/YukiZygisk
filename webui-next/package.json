@@ -2,6 +2,7 @@
   "name": "yukizygisk-webui",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "pnpm@12.28.0",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
@@ -14,7 +15,7 @@
     "format": "biome format --write ."
   },
   "dependencies": {
-    "@material/web": "^2.5.0",
+    "@material/material-color-utilities": "^0.4.0",
     "vue": "^3.5.47"
   },
   "devDependencies": {

@@ -18,6 +18,7 @@ import {
 } from "../lib/view-model";
 import { closeDetail, showDialog, state } from "../store/webui";
 import CrashEvidenceBlock from "./CrashEvidenceBlock.vue";
+import M3eDialog from "./M3eDialog.vue";
 import InfoList from "./InfoList.vue";
 import NativeRecord from "./NativeRecord.vue";
 import StateBadge from "./StateBadge.vue";
@@ -104,17 +105,7 @@ watch(() => state.dialog.open, (open) => {
 </script>
 
 <template>
-  <dialog
-    id="detail-dialog"
-    class="detail-dialog"
-    aria-labelledby="dialog-title"
-    @cancel.prevent="closeDetail()"
-    @click="onBackdrop"
-  >
-    <div class="dialog-header">
-      <h2 id="dialog-title">{{ title }}</h2>
-    </div>
-    <div id="dialog-body" class="dialog-body">
+  <M3eDialog :title="title" @cancel.prevent="closeDetail()" @click="onBackdrop">
       <template v-if="target?.type === 'policy'">
         <p>{{ t("settings.policyDesc") }}</p>
         <InfoList :items="policyItems" />
@@ -169,9 +160,8 @@ watch(() => state.dialog.open, (open) => {
           <NativeRecord :record="record" />
         </div>
       </template>
-    </div>
-    <div class="dialog-actions">
-      <md-text-button @click="closeDetail()">{{ t("common.close") }}</md-text-button>
-    </div>
-  </dialog>
+    <template #actions>
+      <button type="button" class="text-button" @click="closeDetail()">{{ t("common.close") }}</button>
+    </template>
+  </M3eDialog>
 </template>
