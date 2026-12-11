@@ -422,6 +422,7 @@ export function bootHost(): void {
       link.media = "print";
       link.onload = () => {
         link.media = "all";
+        if (name === "colors") applyTheme();
       };
       document.head.appendChild(link);
     }

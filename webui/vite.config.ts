@@ -170,6 +170,9 @@ export default defineConfig(({ mode }) => {
       contributorsBuild(token),
     ],
     build: { target: "es2020", outDir: "../build/webui", emptyOutDir: true },
-    test: { include: ["src/**/*.test.ts"] },
+    test: {
+      include: ["src/**/*.test.ts"],
+      server: { deps: { inline: ["@material/material-color-utilities"] } },
+    },
   };
 });

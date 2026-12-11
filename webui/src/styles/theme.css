@@ -199,8 +199,8 @@
   --on-warning-container: #f5d68f;
 }
 
-/* Automatic mode follows the complete palette supplied by the host. */
-:root:not([data-theme]) {
+/* System seed follows the complete palette supplied by the host. */
+:root[data-seed="system"] {
   --md-sys-color-primary: var(--primary, var(--yz-primary));
   --md-sys-color-on-primary: var(--onPrimary, var(--yz-on-primary));
   --md-sys-color-primary-container: var(--primaryContainer, var(--yz-primary-container));

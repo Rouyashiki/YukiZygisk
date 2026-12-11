@@ -298,6 +298,15 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .color-seed { width: 40px; height: 40px; flex: 0 0 40px; padding: 0; border-radius: 50%; background: none; }
 .color-swatch { display: grid; place-items: center; width: 32px; height: 32px; margin: auto; border-radius: 50%; background: var(--swatch); }
 .color-swatch::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch-container); }
+.color-swatch.system {
+  background: linear-gradient(
+    135deg,
+    var(--primary, var(--yz-primary)) 0 calc(50% - 1.25px),
+    var(--md-sys-color-surface-bright) calc(50% - 0.75px) calc(50% + 0.75px),
+    var(--tertiary, var(--yz-tertiary)) calc(50% + 1.25px) 100%
+  );
+}
+.color-swatch.system::after { content: none; }
 .color-seed[aria-checked="true"] .color-swatch { box-shadow: 0 0 0 2px var(--md-sys-color-surface-bright), 0 0 0 4px var(--md-sys-color-primary); }
 .color-seed:focus-visible { outline: none; }
 .color-seed:focus-visible .color-swatch { box-shadow: 0 0 0 2px var(--md-sys-color-surface-bright), 0 0 0 4px var(--md-sys-color-primary); }

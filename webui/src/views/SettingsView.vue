@@ -7,7 +7,15 @@ import SwitchRow from "../components/SwitchRow.vue";
 import SwatchRow from "../components/SwatchRow.vue";
 import { policyModeText } from "../lib/status";
 import { language, setLanguage, t } from "../lib/translate";
-import { SCHEMES, SEEDS, seedSwatch, type Contrast, type SchemeName, type Seed } from "../lib/color-profile";
+import {
+  type BuiltinSeed,
+  type Contrast,
+  SCHEMES,
+  SEEDS,
+  type SchemeName,
+  type Seed,
+  seedSwatch,
+} from "../lib/color-profile";
 import { colorProfile, setColorProfile, setTheme, theme, type ThemePreference } from "../lib/theme";
 import type { ConfigKey, DenylistMode } from "../lib/types";
 import { rootImplLabel } from "../lib/view-model";
@@ -16,13 +24,15 @@ import { LANGUAGE_OPTIONS, type Language } from "../lib/i18n";
 
 const THEMES: ThemePreference[] = ["system", "light", "dark"];
 
-const seedOptions = computed(() =>
-  (Object.keys(SEEDS) as Seed[]).map((seed) => ({
+const seedOptions = computed(() => [
+  { value: "system", label: t("color.system"), system: true },
+  ...(Object.keys(SEEDS) as BuiltinSeed[]).map((seed) => ({
     value: seed,
     label: t(`color.${seed}`),
     ...seedSwatch(seed),
   })),
-);
+]);
+const isSystemColor = computed(() => colorProfile.value.seed === "system");
 
 const denylistOptions = computed(() => [
   { value: "0", label: t("settings.denylistOff"), shortLabel: t("settings.denylistOffShort") },
@@ -159,6 +169,7 @@ function onContrast(value: string): void {
       :label="t('color.scheme')"
       :value="colorProfile.scheme"
       :options="SCHEMES.map((value) => ({ value, label: t(`color.${value}`) }))"
+      :disabled="isSystemColor"
       @select="onScheme"
     />
     <ChoiceRow
@@ -167,6 +178,7 @@ function onContrast(value: string): void {
       :label="t('color.contrast')"
       :value="colorProfile.contrast"
       :options="['standard', 'medium', 'high'].map((value) => ({ value, label: t(`color.${value}`) }))"
+      :disabled="isSystemColor"
       @select="onContrast"
     />
   </SettingsGroup>
