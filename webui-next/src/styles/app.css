@@ -195,20 +195,17 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 }
 .segmented button[aria-pressed="true"] { border-radius: 999px; color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
 .segmented button:active { transform: scale(.96); border-radius: 16px; }
-.segment-check { display: grid; place-items: center; width: 18px; height: 18px; flex: 0 0 18px; opacity: 0; transform: scale(.7); transition: opacity var(--motion-short) ease, transform var(--motion-medium) var(--motion-spring); }
-.segment-check .icon { width: 18px; height: 18px; }
-.segmented button[aria-pressed="true"] .segment-check { opacity: 1; transform: scale(1); }
-.segment-label { min-width: 0; overflow-wrap: anywhere; }
-.section-heading .segmented { flex: 0 0 auto; }
-.section-heading .segmented .segment-label { white-space: nowrap; }
 .segmented button:focus-visible { outline-offset: -3px; }
-.module-tabs { position: sticky; top: calc(64px + var(--inset-top)); z-index: 10; display: flex; margin: 0 0 12px; padding: 2px 0 12px; background: var(--md-sys-color-surface-container); }
-.module-tabs .segmented { flex: 0 0 auto; gap: 6px; }
-.module-tabs .segmented button { flex: 0 0 auto; min-height: 48px; padding: 8px 20px; font-size: .9375rem; }
-.module-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; margin-bottom: 8px; padding: 0 8px; }
-.module-count { color: var(--md-sys-color-on-surface-variant); font-size: .8125rem; }
-.module-view-switch { flex: 0 0 auto; gap: 2px; }
-.module-view-switch button { flex: 0 0 auto; min-height: 40px; padding: 6px 14px; font-size: .8125rem; }
+.module-tabs { position: sticky; top: calc(64px + var(--inset-top)); z-index: 10; display: flex; margin: 0 0 8px; padding: 2px 0 10px; background: var(--md-sys-color-surface-container); }
+.module-tabs .segmented { flex: 0 0 auto; gap: 4px; padding: 4px; border-radius: 999px; background: var(--md-sys-color-surface-container-highest); }
+.module-tabs .segmented button { flex: 0 0 auto; min-height: 44px; padding: 8px 20px; font-size: .9375rem; }
+.module-tabs .segmented button:not([aria-pressed="true"]) { background: transparent; }
+.module-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; margin: 0 8px 8px; }
+.module-heading h2 { color: var(--md-sys-color-primary); font-size: .875rem; font-weight: 500; line-height: 1.25rem; }
+.module-heading-count { color: var(--md-sys-color-on-surface-variant); font-weight: 400; }
+.module-view-tabs { display: flex; align-items: center; flex: 0 0 auto; gap: 2px; margin-left: auto; }
+.module-view-tabs button { min-height: 32px; padding: 4px 8px; border-radius: 999px; background: none; color: var(--md-sys-color-on-surface-variant); font-size: .8125rem; font-weight: 500; white-space: nowrap; }
+.module-view-tabs button[aria-pressed="true"] { color: var(--md-sys-color-primary); background: color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent); }
 .module-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .module-row {
   position: relative;
@@ -241,7 +238,6 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .module-row .row-copy strong { font-size: 1.0625rem; line-height: 1.375rem; font-weight: 500; overflow-wrap: anywhere; }
 .module-row .row-copy small { margin-top: 2px; color: var(--md-sys-color-on-surface-variant); font-size: .9375rem; line-height: 1.25rem; overflow-wrap: anywhere; }
 .module-row .row-copy .row-meta { font-size: .8125rem; }
-.module-row > .badge { flex: 0 1 auto; min-width: 0; max-width: 40%; }
 .module-row .row-copy .module-note { display: flex; align-items: center; gap: 5px; color: var(--warning); font-size: .75rem; }
 .module-note .icon { width: 15px; height: 15px; flex: 0 0 15px; }
 .module-disabled { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 16px; border-radius: 16px; background: var(--md-sys-color-surface-bright); }
@@ -406,6 +402,7 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 @media (hover: hover) {
   button.list-row:hover, a.list-row:hover, .module-row:hover, .choice-menu-trigger:hover { background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-bright)); }
   .segmented button:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--md-sys-color-primary) 8%, var(--md-sys-color-surface-bright)); }
+  .module-view-tabs button:hover { background: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent); }
   .nav-item:hover .nav-icon .icon { transform: translateY(-2px); }
 }
 @media (min-width: 600px) {

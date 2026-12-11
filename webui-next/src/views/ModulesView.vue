@@ -8,7 +8,6 @@ import { animateSurface } from "../lib/animation";
 import { t } from "../lib/translate";
 import { zygiskOutcome, zygiskRecords } from "../lib/zygisk-outcomes";
 import {
-  badgeIcon,
   badgeTone,
   combinedNativeState,
   crashEvidenceFor,
@@ -31,12 +30,12 @@ import {
 interface Row {
   key: string;
   title: string;
-  detail: string;
+  status: string;
+  detail?: string;
   meta?: string;
   note?: string;
   symbol: string;
   tone: string;
-  value: string;
   target: DetailTarget;
 }
 
@@ -54,13 +53,11 @@ const rows = computed<Row[]>(() => {
       return {
         key: `zygisk:${id}`,
         title: moduleTitle(module),
-        detail: records.length
-          ? `Zygisk API · ${t("status.zygoteCount", "", { count: records.length })}`
-          : "Zygisk API",
+        status: t(`state.${value}`),
+        detail: records.length ? t("common.processCount", "", { count: records.length }) : "",
         note: crashEvidenceFor(state.status, id).length ? t("status.crashEvidence") : "",
-        symbol: badgeIcon(badgeTone(value)),
+        symbol: "layers",
         tone: badgeTone(value),
-        value,
         target: { type: "zygisk", id },
       };
     });
@@ -68,16 +65,15 @@ const rows = computed<Row[]>(() => {
   if (state.nativeView === "module") {
     return nativeGroups(state.status).map((group) => {
       const value = combinedNativeState([...group.scopes, ...group.records]);
+      const count = new Set(group.records.map((record) => `${record.pid}\u0000${record.process}`)).size;
       return {
         key: `native:${group.id}`,
         title: group.id,
-        detail: t("status.nativeProcessCount", "", {
-          count: new Set(group.records.map((record) => `${record.pid}\u0000${record.process}`)).size,
-        }),
+        status: t(`state.${value}`),
+        detail: t("common.processCount", "", { count }),
         note: crashEvidenceFor(state.status, group.id).length ? t("status.crashEvidence") : "",
-        symbol: badgeIcon(badgeTone(value)),
+        symbol: "layers",
         tone: badgeTone(value),
-        value,
         target: { type: "native", id: group.id },
       };
     });
@@ -88,20 +84,22 @@ const rows = computed<Row[]>(() => {
     return {
       key: `process:${group.pid}:${group.process}`,
       title: processName(group.process),
+      status: t(`state.${value}`),
       detail: [...new Set(group.records.map(({ module }) => module))].join(" · "),
-      meta: `PID ${group.pid} · ${t(`state.${lifetime}`, lifetime)}`,
-      symbol: badgeIcon(badgeTone(value)),
+      meta: `PID ${group.pid} · ${t(`lifetime.${lifetime}`)}`,
+      symbol: "cpu",
       tone: badgeTone(value),
-      value,
       target: { type: "process", pid: group.pid, process: group.process },
     };
   });
 });
 
-const countLabel = computed(() =>
-  state.moduleKind === "native" && state.nativeView === "process"
-    ? t("status.nativeProcessCount", "", { count: rows.value.length })
-    : t("status.moduleCount", "", { count: rows.value.length }),
+const heading = computed(() =>
+  state.moduleKind === "zygisk"
+    ? t("status.zygiskModules")
+    : state.nativeView === "module"
+      ? t("status.nativeModules")
+      : t("modules.processes"),
 );
 
 const emptyMessage = computed(() =>
@@ -151,21 +149,25 @@ watch(
   </div>
 
   <template v-else>
-    <div class="module-summary">
-      <span class="module-count">{{ countLabel }}</span>
-      <div v-if="native" class="segmented module-view-switch" :aria-label="t('status.nativeSwitchView')">
-        <SegmentButton
-          :label="t('status.nativeByModule')"
-          :selected="state.nativeView === 'module'"
+    <div class="module-heading">
+      <h2>{{ heading }} <span class="module-heading-count">· {{ rows.length }}</span></h2>
+      <div v-if="native" class="module-view-tabs" role="group" :aria-label="t('status.nativeSwitchView')">
+        <button
+          type="button"
+          :aria-pressed="state.nativeView === 'module'"
           data-native-view="module"
           @click="setNativeView('module')"
-        />
-        <SegmentButton
-          :label="t('status.nativeByProcess')"
-          :selected="state.nativeView === 'process'"
+        >
+          {{ t("status.nativeByModule") }}
+        </button>
+        <button
+          type="button"
+          :aria-pressed="state.nativeView === 'process'"
           data-native-view="process"
           @click="setNativeView('process')"
-        />
+        >
+          {{ t("status.nativeByProcess") }}
+        </button>
       </div>
     </div>
 
@@ -176,10 +178,10 @@ watch(
         :symbol="row.symbol"
         :tone="row.tone"
         :title="row.title"
+        :status="row.status"
         :detail="row.detail"
         :meta="row.meta"
         :note="row.note"
-        :badge="row.value"
         @click="openDetail(row.target)"
       />
       <EmptyState v-if="!rows.length" :message="emptyMessage" />
