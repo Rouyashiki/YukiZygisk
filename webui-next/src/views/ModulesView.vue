@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import EmptyState from "../components/EmptyState.vue";
-import Section from "../components/Section.vue";
+import Icon from "../components/Icon.vue";
+import ModuleRow from "../components/ModuleRow.vue";
 import SegmentButton from "../components/SegmentButton.vue";
-import SettingsRow from "../components/SettingsRow.vue";
-import StateBadge from "../components/StateBadge.vue";
 import { animateSurface } from "../lib/animation";
 import { t } from "../lib/translate";
-import { zygiskOutcome } from "../lib/zygisk-outcomes";
+import { zygiskOutcome, zygiskRecords } from "../lib/zygisk-outcomes";
 import {
+  badgeIcon,
+  badgeTone,
   combinedNativeState,
   crashEvidenceFor,
   moduleId,
@@ -18,61 +19,100 @@ import {
   processLifetime,
   processName,
 } from "../lib/view-model";
-import { openDetail, setModuleKind, setNativeView, state, type DetailTarget } from "../store/webui";
+import {
+  openDetail,
+  selectTab,
+  setModuleKind,
+  setNativeView,
+  state,
+  type DetailTarget,
+} from "../store/webui";
 
 interface Row {
   key: string;
   title: string;
-  subtitle: string;
-  symbol: string;
-  value: string;
+  detail: string;
+  meta?: string;
   note?: string;
-  trailing?: { lifetime: string; pid: number };
+  symbol: string;
+  tone: string;
+  value: string;
   target: DetailTarget;
 }
 
 const nativeDisabled = computed(() => state.status.native_modules_disabled === true);
+const nativeUnavailable = computed(() => nativeDisabled.value && state.moduleKind === "native");
 const native = computed(() => !nativeDisabled.value && state.moduleKind === "native");
 
 const rows = computed<Row[]>(() => {
+  if (nativeUnavailable.value) return [];
   if (!native.value) {
     return state.status.modules.map((module) => {
       const id = moduleId(module);
-      const suspended = state.status.suspended_modules.includes(id);
+      const records = zygiskRecords(state.status, id);
+      const value = state.status.suspended_modules.includes(id) ? "suspended" : zygiskOutcome(state.status, id);
       return {
         key: `zygisk:${id}`,
         title: moduleTitle(module),
-        subtitle: "Zygisk API",
-        symbol: "boxes",
-        value: suspended ? "suspended" : zygiskOutcome(state.status, id),
+        detail: records.length
+          ? `Zygisk API · ${t("status.zygoteCount", "", { count: records.length })}`
+          : "Zygisk API",
         note: crashEvidenceFor(state.status, id).length ? t("status.crashEvidence") : "",
+        symbol: badgeIcon(badgeTone(value)),
+        tone: badgeTone(value),
+        value,
         target: { type: "zygisk", id },
       };
     });
   }
   if (state.nativeView === "module") {
-    return nativeGroups(state.status).map((group) => ({
-      key: `native:${group.id}`,
-      title: group.id,
-      subtitle: t("status.nativeProcessCount", "", {
-        count: new Set(group.records.map((record) => `${record.pid}\u0000${record.process}`)).size,
-      }),
-      symbol: "layers",
-      value: combinedNativeState([...group.scopes, ...group.records]),
-      note: crashEvidenceFor(state.status, group.id).length ? t("status.crashEvidence") : "",
-      target: { type: "native", id: group.id },
-    }));
+    return nativeGroups(state.status).map((group) => {
+      const value = combinedNativeState([...group.scopes, ...group.records]);
+      return {
+        key: `native:${group.id}`,
+        title: group.id,
+        detail: t("status.nativeProcessCount", "", {
+          count: new Set(group.records.map((record) => `${record.pid}\u0000${record.process}`)).size,
+        }),
+        note: crashEvidenceFor(state.status, group.id).length ? t("status.crashEvidence") : "",
+        symbol: badgeIcon(badgeTone(value)),
+        tone: badgeTone(value),
+        value,
+        target: { type: "native", id: group.id },
+      };
+    });
   }
-  return nativeProcesses(state.status).map((group) => ({
-    key: `process:${group.pid}:${group.process}`,
-    title: processName(group.process),
-    subtitle: [...new Set(group.records.map(({ module }) => module))].join(" \u00b7 "),
-    symbol: "terminal",
-    value: combinedNativeState(group.records),
-    trailing: { lifetime: processLifetime(group.records), pid: group.pid },
-    target: { type: "process", pid: group.pid, process: group.process },
-  }));
+  return nativeProcesses(state.status).map((group) => {
+    const value = combinedNativeState(group.records);
+    const lifetime = processLifetime(group.records);
+    return {
+      key: `process:${group.pid}:${group.process}`,
+      title: processName(group.process),
+      detail: [...new Set(group.records.map(({ module }) => module))].join(" · "),
+      meta: `PID ${group.pid} · ${t(`state.${lifetime}`, lifetime)}`,
+      symbol: badgeIcon(badgeTone(value)),
+      tone: badgeTone(value),
+      value,
+      target: { type: "process", pid: group.pid, process: group.process },
+    };
+  });
 });
+
+const countLabel = computed(() =>
+  state.moduleKind === "native" && state.nativeView === "process"
+    ? t("status.nativeProcessCount", "", { count: rows.value.length })
+    : t("status.moduleCount", "", { count: rows.value.length }),
+);
+
+const emptyMessage = computed(() =>
+  t(
+    !native.value
+      ? "status.noModules"
+      : state.nativeView === "module"
+        ? "status.noNativeModules"
+        : "status.noNativeInjections",
+  ),
+);
 
 watch(
   [() => state.moduleKind, () => state.nativeView],
@@ -82,14 +122,38 @@ watch(
 </script>
 
 <template>
-  <div v-if="!nativeDisabled" class="segmented module-tabs" :aria-label="t('nav.modules')">
-    <SegmentButton label="Zygisk" :selected="!native" data-module-kind="zygisk" @click="setModuleKind('zygisk')" />
-    <SegmentButton label="Native" :selected="native" data-module-kind="native" @click="setModuleKind('native')" />
+  <div class="module-tabs">
+    <div class="segmented" :aria-label="t('nav.modules')">
+      <SegmentButton
+        label="Zygisk"
+        :selected="state.moduleKind === 'zygisk'"
+        data-module-kind="zygisk"
+        @click="setModuleKind('zygisk')"
+      />
+      <SegmentButton
+        label="Native"
+        :selected="state.moduleKind === 'native'"
+        data-module-kind="native"
+        @click="setModuleKind('native')"
+      />
+    </div>
   </div>
 
-  <Section :title="t(native ? 'status.nativeInjections' : 'status.modules')">
-    <template v-if="native" #trailing>
-      <div class="segmented" :aria-label="t('status.nativeSwitchView')">
+  <div v-if="nativeUnavailable" class="module-disabled" role="status">
+    <span class="module-tile warning"><Icon name="shield-alert" /></span>
+    <div class="module-disabled-copy">
+      <strong>{{ t("status.nativeDisabledTitle") }}</strong>
+      <p>{{ t("status.nativeDisabledBody") }}</p>
+    </div>
+    <button type="button" class="text-button" @click="selectTab('settings')">
+      {{ t("common.openSettings") }}
+    </button>
+  </div>
+
+  <template v-else>
+    <div class="module-summary">
+      <span class="module-count">{{ countLabel }}</span>
+      <div v-if="native" class="segmented module-view-switch" :aria-label="t('status.nativeSwitchView')">
         <SegmentButton
           :label="t('status.nativeByModule')"
           :selected="state.nativeView === 'module'"
@@ -103,37 +167,22 @@ watch(
           @click="setNativeView('process')"
         />
       </div>
-    </template>
-    <template v-else #trailing><small>{{ state.status.modules.length }}</small></template>
+    </div>
 
-    <div class="module-list setting-list">
-      <SettingsRow
+    <div class="module-list">
+      <ModuleRow
         v-for="row in rows"
         :key="row.key"
-        interactive
-        chevron
-        :icon="row.symbol"
+        :symbol="row.symbol"
+        :tone="row.tone"
         :title="row.title"
-        :detail="row.subtitle"
+        :detail="row.detail"
+        :meta="row.meta"
+        :note="row.note"
+        :badge="row.value"
         @click="openDetail(row.target)"
-      >
-        <template #trailing>
-          <span class="row-trailing">
-            <StateBadge :value="row.value" />
-            <template v-if="row.trailing">
-              <StateBadge :value="row.trailing.lifetime" />
-              <code>PID {{ row.trailing.pid }}</code>
-            </template>
-          </span>
-        </template>
-        <template v-if="row.note" #end>
-          <small class="evidence-note">{{ row.note }}</small>
-        </template>
-      </SettingsRow>
-      <EmptyState
-        v-if="!rows.length"
-        :message="t(!native ? 'status.noModules' : state.nativeView === 'module' ? 'status.noNativeModules' : 'status.noNativeInjections')"
       />
+      <EmptyState v-if="!rows.length" :message="emptyMessage" />
     </div>
-  </Section>
+  </template>
 </template>

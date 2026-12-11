@@ -30,6 +30,17 @@ export function badgeTone(value?: string): string {
   return BADGE_TONES[value ?? ""] || "muted";
 }
 
+const TONE_ICONS: Record<string, string> = {
+  success: "circle-check",
+  warning: "shield-alert",
+  danger: "circle-alert",
+  muted: "info",
+};
+
+export function badgeIcon(tone: string): string {
+  return TONE_ICONS[tone] || TONE_ICONS.muted;
+}
+
 export function processName(value: unknown): string {
   return (
     String(value || "")
