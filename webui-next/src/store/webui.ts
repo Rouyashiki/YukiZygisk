@@ -1,6 +1,13 @@
 import { reactive } from "vue";
 import { animateSurface } from "../lib/animation";
-import { api, DEFAULT_CONFIG, DEFAULT_STATUS, getRuntimeMode, type RuntimeMode } from "../lib/api";
+import {
+  api,
+  DEFAULT_CONFIG,
+  DEFAULT_STATUS,
+  getRuntimeMode,
+  type ModuleDeployment,
+  type RuntimeMode,
+} from "../lib/api";
 import { enableEdgeToEdge, setFullScreen } from "../lib/ksu";
 import { readPreference, storePreference } from "../lib/preferences";
 import { configSavePhase, type SavePhase } from "../lib/status";
@@ -49,6 +56,7 @@ export const state = reactive({
     ? readPreference("native_view", "module")
     : "module") as NativeView,
   runtimeMode: getRuntimeMode() as RuntimeMode,
+  moduleDeployment: "unknown" as ModuleDeployment,
   status: { ...DEFAULT_STATUS } as Status,
   config: { ...DEFAULT_CONFIG } as Config,
   system: { model: "\u2014", android: "\u2014", kernel: "\u2014", selinux: "\u2014" } as SystemInfo,
@@ -438,6 +446,12 @@ export function bootHost(): void {
     .getModuleMeta()
     .then((meta) => {
       state.meta = meta;
+    })
+    .catch(() => undefined);
+  void api
+    .getModuleDeployment()
+    .then((deployment) => {
+      state.moduleDeployment = deployment;
     })
     .catch(() => undefined);
   window.addEventListener("popstate", () => {

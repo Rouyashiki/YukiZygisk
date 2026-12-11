@@ -6,14 +6,21 @@ import InfoList from "../components/InfoList.vue";
 import Section from "../components/Section.vue";
 import SettingsRow from "../components/SettingsRow.vue";
 import StateBadge from "../components/StateBadge.vue";
+import StatusMark from "../components/StatusMark.vue";
 import { statusPresentation } from "../lib/status";
 import { t } from "../lib/translate";
 import { nativeGroups, rootImplLabel } from "../lib/view-model";
-import { state } from "../store/webui";
+import { selectTab, setModuleKind, state } from "../store/webui";
 
 const presentation = computed(() => statusPresentation(state.status, state.statusReady, t));
 const zygotes = computed(() => state.status.zygote_monitor || []);
 const nativeCount = computed(() => nativeGroups(state.status).length);
+const nativeDisabled = computed(() => state.status.native_modules_disabled === true);
+
+function openModules(kind: "zygisk" | "native"): void {
+  setModuleKind(kind);
+  selectTab("modules");
+}
 
 const deviceItems = computed(() => [
   { label: t("status.device"), value: state.system.model, icon: "smartphone" },
@@ -34,6 +41,7 @@ const runtimeItems = computed(() => [
     icon: "cpu",
   },
   { label: t("common.abi"), value: state.status.abi, icon: "memory-stick" },
+  { label: t("status.lastUpdated"), value: state.lastUpdated || "—", icon: "refresh-cw" },
 ]);
 </script>
 
@@ -42,16 +50,13 @@ const runtimeItems = computed(() => [
 
   <section class="runtime-overview" :class="presentation.tone" role="status">
     <div class="runtime-symbol" :class="{ spinning: !state.statusReady }">
-      <Icon :name="presentation.icon" />
+      <StatusMark :name="presentation.icon" />
     </div>
     <div class="runtime-copy">
       <h2>{{ presentation.title }}</h2>
       <p>{{ presentation.description }}</p>
-      <span class="status-time">{{
-        state.lastUpdated ? `${t("status.lastUpdate")} ${state.lastUpdated}` : ""
-      }}</span>
     </div>
-    <span class="runtime-badge">{{ rootImplLabel(state.status) }}</span>
+    <span v-if="state.statusReady && state.moduleDeployment === 'lkm'" class="runtime-mode">LKM</span>
   </section>
 
   <div v-if="state.status.safe_mode" class="alert warning">
@@ -63,15 +68,30 @@ const runtimeItems = computed(() => [
     </div>
   </div>
 
-  <div class="metrics">
-    <div class="metric">
-      <span>{{ t("status.zygiskModules") }}</span>
-      <strong>{{ state.statusReady ? state.status.modules.length : "\u2014" }}</strong>
-    </div>
-    <div v-if="!state.status.native_modules_disabled" class="metric">
-      <span>{{ t("status.nativeModules") }}</span>
-      <strong>{{ state.statusReady ? nativeCount : "\u2014" }}</strong>
-    </div>
+  <div class="setting-list module-counts">
+    <SettingsRow
+      interactive
+      chevron
+      icon="boxes"
+      :title="t('status.zygiskModules')"
+      @click="openModules('zygisk')"
+    >
+      <template #trailing>
+        <strong class="count-value">{{ state.statusReady ? state.status.modules.length : "—" }}</strong>
+      </template>
+    </SettingsRow>
+    <SettingsRow
+      interactive
+      chevron
+      icon="layers"
+      :title="t('status.nativeModules')"
+      @click="openModules('native')"
+    >
+      <template #trailing>
+        <strong v-if="!nativeDisabled" class="count-value">{{ state.statusReady ? nativeCount : "—" }}</strong>
+        <span v-else class="count-value muted">{{ t("status.disabled") }}</span>
+      </template>
+    </SettingsRow>
   </div>
 
   <Section :title="t('status.zygoteMonitor')">
@@ -82,13 +102,10 @@ const runtimeItems = computed(() => [
         :key="item.pid"
         icon="adb"
         :title="item.name ?? 'zygote'"
-        :detail="item.abi ?? ''"
+        :detail="[item.abi, `PID ${item.pid}`].filter(Boolean).join(' · ')"
       >
         <template #trailing>
-          <span class="row-trailing">
-            <StateBadge :value="item.state" />
-            <code>PID {{ item.pid }}</code>
-          </span>
+          <StateBadge :value="item.state" />
         </template>
       </SettingsRow>
       <EmptyState

@@ -72,7 +72,7 @@ code { font-size: 12px; overflow-wrap: anywhere; }
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 88px;
+  min-height: 96px;
   padding: 16px;
   border-radius: 16px;
   color: var(--md-sys-color-on-surface);
@@ -82,14 +82,12 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 .runtime-symbol {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
   color: var(--md-sys-color-primary);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 45%, transparent);
 }
-.runtime-symbol .icon { width: 24px; height: 24px; }
+.status-mark { display: block; width: 24px; height: 24px; }
 .runtime-overview.success { color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
 .runtime-overview.success .runtime-symbol { color: inherit; }
 .runtime-overview.warning { color: var(--on-warning-container); background: var(--warning-container); }
@@ -97,26 +95,15 @@ code { font-size: 12px; overflow-wrap: anywhere; }
 .runtime-overview.danger { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
 .runtime-overview.danger .runtime-symbol { color: var(--md-sys-color-error); }
 .runtime-copy { flex: 1; min-width: 0; }
+.runtime-mode { align-self: center; flex: 0 0 auto; padding: 2px 8px; border-radius: 6px; background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); font-size: .75rem; font-weight: 600; line-height: 1.4; }
 .runtime-copy h2 { font-size: 1.25rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .runtime-copy p { margin-top: 2px; color: inherit; font-size: .875rem; line-height: 1.25rem; overflow-wrap: anywhere; }
-.status-time { display: block; margin-top: 4px; color: inherit; opacity: .78; font-size: .75rem; }
-.runtime-badge { align-self: center; flex: 0 0 auto; padding: 2px 10px; border-radius: 8px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: .75rem; font-weight: 600; line-height: 1.4; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.metric {
-  display: flex;
-  justify-content: center;
-  flex-direction: column;
-  min-height: 76px;
-  min-width: 0;
-  padding: 12px 16px;
-  border-radius: 16px;
-  background: var(--md-sys-color-surface-bright);
-}
-.metric strong { color: var(--md-sys-color-on-surface); font-size: 1.75rem; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.metric span { margin-top: 2px; color: var(--md-sys-color-on-surface-variant); font-size: .75rem; overflow-wrap: anywhere; }
+.module-counts { margin-top: 16px; }
+.count-value { font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--md-sys-color-on-surface); }
+.count-value.muted { font-size: .875rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
 
-.section { margin-top: 26px; }
-.section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 28px; margin-bottom: 10px; padding: 0 8px; }
+.section { margin-top: 20px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 28px; margin-bottom: 8px; padding: 0 16px; }
 .section-heading h2, .settings-group h2, .settings-group-heading h2 { color: var(--md-sys-color-primary); font-size: .875rem; font-weight: 500; line-height: 1.25rem; }
 .section-heading small { color: var(--md-sys-color-on-surface-variant); font-size: 12px; }
 .row-list, .setting-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -153,7 +140,7 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .row-trailing { display: flex; align-items: flex-end; flex-direction: column; gap: 5px; max-width: 35%; min-width: 0; }
 .row-trailing code { color: var(--md-sys-color-on-surface-variant); text-align: right; font-size: 12px; }
 .chevron { width: 18px; height: 18px; flex-shrink: 0; color: var(--md-sys-color-on-surface-variant); }
-.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; max-width: 100%; padding: 2px 8px; border-radius: 8px; font-size: .75rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.badge { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; max-width: 100%; padding: 2px 10px; border-radius: 999px; font-size: .75rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .badge.success { color: var(--on-success-container); background: var(--success-container); }
 .badge.warning { color: var(--on-warning-container); background: var(--warning-container); }
 .badge.danger { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
@@ -258,7 +245,7 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .module-disabled-copy strong { font-size: 1rem; font-weight: 500; }
 .module-disabled-copy p { margin-top: 4px; color: var(--md-sys-color-on-surface-variant); font-size: .875rem; line-height: 1.25rem; }
 .module-list > .empty-state { grid-column: 1 / -1; }
-.settings-group { margin-top: 26px; }
+.settings-group { margin-top: 20px; }
 .settings-group:first-child { margin-top: 0; }
 .settings-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 8px; padding: 0 16px; }
 .setting-row {
@@ -415,7 +402,7 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .evidence-record h3 { font-size: 14px; font-weight: 500; margin-bottom: 10px; }
 .evidence-record pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.65; margin: 12px 0 0; color: var(--md-sys-color-on-surface-variant); }
 .loading-line { position: fixed; z-index: 40; top: calc(62px + var(--inset-top)); left: 0; height: 3px; border-radius: 4px; width: 35%; background: var(--md-sys-color-primary); animation: progress 1.2s ease-in-out infinite; }
-.spinning .icon, .saving .icon { animation: spin 1s linear infinite; }
+.spinning .icon, .spinning .status-mark, .saving .icon { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes progress { from { transform: translateX(-100%); } to { transform: translateX(390%); } }
 @keyframes save-pulse { from { opacity: .3; transform: scaleX(.5); } to { opacity: 1; transform: scaleX(1); } }
@@ -430,7 +417,6 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
   .info-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .module-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .module-list > .module-row, .module-list > .module-row:first-child, .module-list > .module-row:last-child { border-radius: 16px; }
-  .metric { min-height: 96px; padding: 16px 20px; }
 }
 @media (min-width: 900px) {
   .workspace { display: flex; align-items: flex-start; padding-bottom: var(--inset-bottom); }
@@ -441,17 +427,18 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
   .toast-stack { left: 108px; right: 20px; bottom: calc(24px + var(--inset-bottom)); }
   .runtime-overview { gap: 20px; padding: 26px; }
 }
+@media (max-width: 359px) {
+  .app-bar-aside { display: none; }
+}
 @media (max-width: 399px) {
   .content { padding-inline: 12px; }
   .runtime-overview { gap: 12px; padding: 20px 16px; }
-  .runtime-symbol { width: 44px; height: 44px; flex-basis: 44px; border-radius: 16px; }
+  .runtime-symbol { width: 40px; height: 40px; flex-basis: 40px; }
+  .status-mark { width: 24px; height: 24px; }
   .runtime-symbol .icon { width: 24px; height: 24px; }
   .runtime-copy h2 { font-size: 20px; }
   .runtime-copy p { font-size: 12px; }
   .status-time { font-size: 12px; }
-  .metrics { gap: 6px; }
-  .metric { min-height: 76px; padding: 12px 12px; }
-  .metric strong { font-size: 1.5rem; }
   .list-row, .setting-row, .module-row { gap: 12px; padding-right: 14px; padding-left: 14px; }
   .row-symbol { width: 36px; height: 36px; flex-basis: 36px; border-radius: 13px; }
   .setting-icon { width: 22px; height: 22px; flex-basis: 22px; }

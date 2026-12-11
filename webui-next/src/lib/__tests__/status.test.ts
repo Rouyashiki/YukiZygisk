@@ -175,7 +175,9 @@ test("runtime cards cover offline, deferred, blocked and active policy", () => {
 
     assert.equal(
       card({ ...fixed, reboot_required: true }).description,
-      t("settings.policyRebootRequired", "", { status: online.abi }),
+      t("settings.policyRebootRequired", "", {
+        status: strings["status.runningDesc"].replace(/[.。]$/, ""),
+      }),
     );
 
     const safe = statusPresentation(
