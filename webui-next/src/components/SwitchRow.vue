@@ -18,6 +18,12 @@ const busy = () => state.pendingKeys.includes(props.configKey) || state.savingKe
 function onChange(checked: boolean): void {
   queueConfig(props.configKey, checked);
 }
+
+function onRowClick(event: MouseEvent): void {
+  if (!state.configReady) return;
+  if ((event.target as HTMLElement).closest(".switch")) return;
+  onChange(!selected());
+}
 </script>
 
 <template>
@@ -27,6 +33,7 @@ function onChange(checked: boolean): void {
     :data-checked="selected()"
     :aria-disabled="!state.configReady"
     :aria-busy="busy()"
+    @click="onRowClick"
   >
     <span class="setting-icon"><Icon :name="icon" /></span>
     <span class="row-copy">
