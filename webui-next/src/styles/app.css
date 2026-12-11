@@ -271,6 +271,7 @@ button.list-row:focus-visible, a.list-row:focus-visible { outline-offset: -3px; 
 .setting-list > :last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
 .setting-list > :only-child { border-radius: 16px; }
 .setting-row:active { border-radius: 10px; }
+.setting-row[data-setting] { cursor: pointer; }
 .setting-row:focus-within { box-shadow: inset 0 0 0 2px var(--md-sys-color-primary); }
 .setting-row[data-checked="true"] .setting-icon { color: var(--md-sys-color-primary); }
 .setting-row .row-copy small { max-width: 560px; }
