@@ -30,19 +30,27 @@ const current = computed(() => {
 });
 const activeId = computed(() => `${props.id}-option-${activeIndex.value}`);
 
+function menuHeight(): number {
+  const count = props.options.length;
+  return count * 48 + Math.max(0, count - 1) * 2 + 8;
+}
+
 function show(x: number, y: number, keyboard: boolean): void {
   const index = props.options.findIndex((option) => option.value === props.value);
   activeIndex.value = index < 0 ? 0 : index;
+  const height = menuHeight();
   if (keyboard && trigger.value) {
     const bounds = trigger.value.getBoundingClientRect();
+    const fitsBelow = bounds.bottom + height + 12 <= window.innerHeight;
+    const fitsAbove = bounds.top - height - 12 >= 0;
+    above.value = !fitsBelow && (fitsAbove || bounds.top > window.innerHeight - bounds.bottom);
     anchorX.value = bounds.left;
-    anchorY.value = bounds.bottom;
-    above.value = false;
+    anchorY.value = above.value ? bounds.top : bounds.bottom;
   } else {
-    const room = Math.min(304, 8 + props.options.length * 50);
     anchorX.value = x;
     anchorY.value = y;
-    above.value = window.innerHeight - y < room + 20;
+    const spaceBelow = window.innerHeight - y;
+    above.value = height + 20 > spaceBelow && y > spaceBelow;
   }
   open.value = true;
   void nextTick(() => {
@@ -56,12 +64,29 @@ function place(): void {
   if (!element)
     return;
   const width = element.offsetWidth;
+  const height = element.offsetHeight;
   const left = Math.min(Math.max(anchorX.value, 16), Math.max(16, window.innerWidth - width - 16));
+  const preferred = above.value ? anchorY.value - height - 4 : anchorY.value + 4;
+  const top = Math.max(8, Math.min(preferred, window.innerHeight - height - 8));
   element.style.left = `${left}px`;
-  if (above.value)
-    element.style.bottom = `${window.innerHeight - anchorY.value + 4}px`;
-  else
-    element.style.top = `${anchorY.value + 4}px`;
+  element.style.top = `${top}px`;
+  element.style.removeProperty("bottom");
+  const bounds = trigger.value?.getBoundingClientRect();
+  if (bounds) {
+    const pivotX =
+      left >= bounds.right
+        ? 0
+        : left + width <= bounds.left
+          ? 1
+          : ((Math.max(bounds.left, left) + Math.min(bounds.right, left + width)) / 2 - left) / width;
+    const pivotY =
+      top >= bounds.bottom
+        ? 0
+        : top + height <= bounds.top
+          ? 1
+          : ((Math.max(bounds.top, top) + Math.min(bounds.bottom, top + height)) / 2 - top) / height;
+    element.style.transformOrigin = `${pivotX * 100}% ${pivotY * 100}%`;
+  }
 }
 
 function close(returnFocus = true): void {
@@ -151,31 +176,33 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   </button>
 
   <Teleport to="body">
-    <div
-      v-if="open"
-      ref="menu"
-      class="choice-menu"
-      role="listbox"
-      :aria-activedescendant="activeId"
-      :aria-label="label"
-      @keydown="onMenuKeydown"
-    >
-      <button
-        v-for="(option, index) in options"
-        :id="`${id}-option-${index}`"
-        :key="option.value"
-        type="button"
-        role="option"
-        :data-index="index"
-        :aria-selected="option.value === value"
-        class="choice-menu-item"
-        :tabindex="index === activeIndex ? 0 : -1"
-        @click="choose(option.value)"
-        @pointermove="activeIndex = index"
+    <Transition name="menu">
+      <div
+        v-if="open"
+        ref="menu"
+        class="choice-menu"
+        role="listbox"
+        :aria-activedescendant="activeId"
+        :aria-label="label"
+        @keydown="onMenuKeydown"
       >
-        <Icon v-if="option.value === value" name="check" />
-        <span>{{ option.label }}</span>
-      </button>
-    </div>
+        <button
+          v-for="(option, index) in options"
+          :id="`${id}-option-${index}`"
+          :key="option.value"
+          type="button"
+          role="option"
+          :data-index="index"
+          :aria-selected="option.value === value"
+          class="choice-menu-item"
+          :tabindex="index === activeIndex ? 0 : -1"
+          @click="choose(option.value)"
+          @pointermove="activeIndex = index"
+        >
+          <Icon v-if="option.value === value" name="check" />
+          <span>{{ option.label }}</span>
+        </button>
+      </div>
+    </Transition>
   </Teleport>
 </template>
