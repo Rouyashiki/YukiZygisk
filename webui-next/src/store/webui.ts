@@ -10,7 +10,6 @@ import {
 } from "../lib/api";
 import { enableEdgeToEdge, setFullScreen } from "../lib/ksu";
 import { readPreference, storePreference } from "../lib/preferences";
-import { configSavePhase, type SavePhase } from "../lib/status";
 import { applyTheme, setTheme, type ThemePreference } from "../lib/theme";
 import { language, setLanguage, t } from "../lib/translate";
 import type { Config, ConfigKey, ModuleMeta, Status, SystemInfo } from "../lib/types";
@@ -73,7 +72,6 @@ export const state = reactive({
   configError: "",
   refreshing: false,
   saving: false,
-  savePhase: "" as "" | "saving" | "error" | SavePhase,
   lastUpdated: "",
   pendingKeys: [] as ConfigKey[],
   savingKeys: [] as ConfigKey[],
@@ -276,7 +274,6 @@ export function queueConfig(key: ConfigKey, value: Config[ConfigKey]): void {
   fieldRevisions[key] += 1;
   configRevision += 1;
   pendingKeys.add(key);
-  state.savePhase = "saving";
   syncPendingKeys();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void flushConfig(), 160);
@@ -286,7 +283,6 @@ async function flushConfig(): Promise<void> {
   clearTimeout(saveTimer);
   if (state.saving || !pendingKeys.size) return;
   state.saving = true;
-  const savedChanges: Partial<Config> = {};
   while (pendingKeys.size) {
     const revisions = { ...fieldRevisions };
     savingKeys = new Set(pendingKeys);
@@ -298,8 +294,6 @@ async function flushConfig(): Promise<void> {
     try {
       runtimeRevision += 1;
       confirmedConfig = { ...(await api.saveConfig(changes)) };
-      Object.assign(savedChanges, changes);
-      state.savePhase = configSavePhase(savedChanges, state.status.late_load_pending);
       for (const key of Object.keys(DEFAULT_CONFIG) as ConfigKey[])
         if (fieldRevisions[key] === revisions[key]) setConfigValue(key, confirmedConfig[key]);
     } catch (error) {
@@ -313,7 +307,6 @@ async function flushConfig(): Promise<void> {
       }
       for (const key of Object.keys(DEFAULT_CONFIG) as ConfigKey[])
         if (fieldRevisions[key] === revisions[key]) setConfigValue(key, confirmedConfig[key]);
-      state.savePhase = "error";
       showToast(`${t("settings.saveFailed")}: ${(error as Error).message}`, "danger");
     }
     savingKeys.clear();

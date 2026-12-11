@@ -22,7 +22,10 @@ function onChange(event: Event): void {
       @change="onChange"
     >
     <span class="switch-track" aria-hidden="true">
-      <span class="switch-thumb"><Icon :name="props.checked ? 'check' : 'x'" /></span>
+      <span class="switch-thumb">
+        <Icon name="check" class-name="switch-icon-check" />
+        <Icon name="x" class-name="switch-icon-x" />
+      </span>
     </span>
   </label>
 </template>
