@@ -9,8 +9,6 @@ import type { Config, Policy, Status } from "./types";
 
 export type Translate = (key: string, fallback?: string, values?: Record<string, string | number>) => string;
 
-export type SavePhase = "savedPolicy" | "savedReboot" | "savedPending" | "saved";
-
 export type Tone = "" | "danger" | "warning" | "success";
 
 export interface Presentation {
@@ -18,12 +16,6 @@ export interface Presentation {
   icon: string;
   title: string;
   description: string;
-}
-
-export function configSavePhase(changes: Partial<Config>, lateLoadPending: boolean): SavePhase {
-  if ("fixed_sepolicy" in changes) return "savedPolicy";
-  if ("disable_native_modules" in changes) return "savedReboot";
-  return lateLoadPending ? "savedPending" : "saved";
 }
 
 export function policyPresentation(policy: Policy | undefined): { tone: Tone; label: string } {

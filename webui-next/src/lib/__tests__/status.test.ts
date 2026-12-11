@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DEFAULT_CONFIG, normalizeStatus } from "../api";
 import { type Language, translations } from "../i18n";
-import { configSavePhase, policyModeText, statusPresentation, type Translate } from "../status";
+import { policyModeText, statusPresentation, type Translate } from "../status";
 import type { Policy } from "../types";
 
 function translator(locale: Language): Translate {
@@ -12,31 +12,6 @@ function translator(locale: Language): Translate {
       String(values[name] ?? `{${name}}`),
     );
 }
-
-test("save phases map to existing translation keys", () => {
-  for (const pending of [false, true]) {
-    for (const changes of [
-      { fixed_sepolicy: true },
-      { fixed_sepolicy: false },
-      { fixed_sepolicy: true, denylist_mode: 1 as const },
-      { fixed_sepolicy: true, disable_native_modules: true },
-    ]) {
-      const phase = configSavePhase(changes, pending);
-      assert.equal(phase, "savedPolicy");
-      for (const strings of Object.values(translations)) assert.ok(strings[`settings.${phase}`]);
-    }
-    for (const changes of [
-      { disable_native_modules: true },
-      { disable_native_modules: false },
-      { disable_native_modules: true, denylist_mode: 1 as const },
-    ]) {
-      const phase = configSavePhase(changes, pending);
-      assert.equal(phase, "savedReboot");
-      for (const strings of Object.values(translations)) assert.ok(strings[`settings.${phase}`]);
-    }
-    assert.equal(configSavePhase({ denylist_mode: 1 as const }, pending), pending ? "savedPending" : "saved");
-  }
-});
 
 test("runtime cards cover offline, deferred, blocked and active policy", () => {
   const prepareError = "boot policy preparation failed: Operation not permitted";

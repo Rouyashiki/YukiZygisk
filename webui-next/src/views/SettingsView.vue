@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import ChoiceRow from "../components/ChoiceRow.vue";
-import SaveStatus from "../components/SaveStatus.vue";
 import SettingsGroup from "../components/SettingsGroup.vue";
 import SettingsRow from "../components/SettingsRow.vue";
 import SwitchRow from "../components/SwitchRow.vue";
@@ -67,8 +66,6 @@ function onContrast(value: string): void {
     <span>{{ t("settings.loadFailed") }}: {{ state.configError }}</span>
     <button type="button" class="text-button" @click="refreshData({ manual: true })">{{ t("common.retry") }}</button>
   </div>
-
-  <SaveStatus />
 
   <SettingsGroup :title="t('settings.runtime')">
     <SwitchRow
