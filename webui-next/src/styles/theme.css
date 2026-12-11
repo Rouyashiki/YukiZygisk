@@ -49,8 +49,8 @@
   --warning-container: #fff0cd;
   --on-warning-container: #5b4008;
 
-  --motion-short: 160ms;
-  --motion-medium: 280ms;
+  --motion-short: 120ms;
+  --motion-medium: 200ms;
   --motion-long: 420ms;
   --motion-spring: cubic-bezier(.2, 1.15, .35, 1);
   --motion-emphasized: cubic-bezier(.2, 0, 0, 1);

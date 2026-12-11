@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import ChoiceRow from "../components/ChoiceRow.vue";
 import Icon from "../components/Icon.vue";
 import Ripple from "../components/Ripple.vue";
 import SwitchRow from "../components/SwitchRow.vue";
@@ -54,14 +55,6 @@ function onDenylistKeydown(event: KeyboardEvent): void {
       : (current + (["ArrowLeft", "ArrowUp"].includes(event.key) ? 2 : 1)) % 3) as DenylistMode;
   document.querySelector<HTMLButtonElement>(`[data-denylist-mode="${next}"]`)?.focus();
   onDenylist(next);
-}
-
-function onThemeChange(event: Event): void {
-  setTheme((event.target as HTMLSelectElement).value as ThemePreference);
-}
-
-function onLanguageChange(event: Event): void {
-  setLanguage((event.target as HTMLSelectElement).value as Language);
 }
 </script>
 
@@ -199,20 +192,22 @@ function onLanguageChange(event: Event): void {
   <section class="settings-group">
     <h2>{{ t("settings.appearance") }}</h2>
     <div class="setting-list">
-      <div class="setting-row">
-        <span class="setting-icon"><Icon name="monitor" /></span>
-        <div class="row-copy"><strong id="theme-label">{{ t("common.theme") }}</strong></div>
-        <select id="theme-select" aria-labelledby="theme-label" :value="theme" @change="onThemeChange">
-          <option v-for="value in THEMES" :key="value" :value="value">{{ t(`common.${value}`) }}</option>
-        </select>
-      </div>
-      <div class="setting-row">
-        <span class="setting-icon"><Icon name="languages" /></span>
-        <div class="row-copy"><strong id="language-label">{{ t("common.language") }}</strong></div>
-        <select id="language-select" aria-labelledby="language-label" :value="language" @change="onLanguageChange">
-          <option v-for="option in LANGUAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
-      </div>
+      <ChoiceRow
+        id="theme-select"
+        icon="monitor"
+        :label="t('common.theme')"
+        :value="theme"
+        :options="THEMES.map((value) => ({ value, label: t(`common.${value}`) }))"
+        @select="setTheme($event as ThemePreference)"
+      />
+      <ChoiceRow
+        id="language-select"
+        icon="languages"
+        :label="t('common.language')"
+        :value="language"
+        :options="LANGUAGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))"
+        @select="setLanguage($event as Language)"
+      />
     </div>
   </section>
 </template>

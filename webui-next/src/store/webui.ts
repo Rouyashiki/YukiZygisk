@@ -154,10 +154,11 @@ export function selectTab(tab: TabId): void {
 
 export function setTab(tab: TabId): void {
   if (!TABS.some(({ id }) => id === tab) || tab === state.tab) return;
-  state.scrollPositions[state.tab] = window.scrollY;
+  const scroller = document.getElementById("main-scroll");
+  state.scrollPositions[state.tab] = scroller?.scrollTop ?? 0;
   state.tab = tab;
   void animateSurface(document.getElementById(`view-${tab}`));
-  window.scrollTo({ top: state.scrollPositions[tab] || 0, behavior: "instant" });
+  scroller?.scrollTo({ top: state.scrollPositions[tab] || 0, behavior: "instant" });
   schedulePoll();
 }
 

@@ -23,7 +23,7 @@ export function animateSurface(
   ];
   for (const animation of element.getAnimations()) animation.cancel();
   const animation = element.animate(exiting ? frames.reverse() : frames, {
-    duration: exiting ? 140 : 280,
+    duration: exiting ? 120 : 200,
     easing: motionEasing,
   });
   return animation.finished.then(

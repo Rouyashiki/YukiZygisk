@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import Icon from "./Icon.vue";
+
+const props = defineProps<{
+  id: string;
+  icon: string;
+  label: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+}>();
+
+const emit = defineEmits<{ select: [value: string] }>();
+
+const open = ref(false);
+const above = ref(false);
+const anchorX = ref(0);
+const anchorY = ref(0);
+const activeIndex = ref(0);
+const trigger = ref<HTMLButtonElement>();
+const menu = ref<HTMLElement>();
+
+const current = computed(() => props.options.find((option) => option.value === props.value)?.label ?? "");
+const activeId = computed(() => `${props.id}-option-${activeIndex.value}`);
+
+function show(x: number, y: number, keyboard: boolean): void {
+  const index = props.options.findIndex((option) => option.value === props.value);
+  activeIndex.value = index < 0 ? 0 : index;
+  if (keyboard && trigger.value) {
+    const bounds = trigger.value.getBoundingClientRect();
+    anchorX.value = bounds.left;
+    anchorY.value = bounds.bottom;
+    above.value = false;
+  } else {
+    const room = Math.min(304, 8 + props.options.length * 50);
+    anchorX.value = x;
+    anchorY.value = y;
+    above.value = window.innerHeight - y < room + 20;
+  }
+  open.value = true;
+  void nextTick(() => {
+    place();
+    focusActive();
+  });
+}
+
+function place(): void {
+  const element = menu.value;
+  if (!element)
+    return;
+  const width = element.offsetWidth;
+  const left = Math.min(Math.max(anchorX.value, 16), Math.max(16, window.innerWidth - width - 16));
+  element.style.left = `${left}px`;
+  if (above.value)
+    element.style.bottom = `${window.innerHeight - anchorY.value + 4}px`;
+  else
+    element.style.top = `${anchorY.value + 4}px`;
+}
+
+function close(returnFocus = true): void {
+  if (!open.value)
+    return;
+  open.value = false;
+  if (returnFocus)
+    trigger.value?.focus({ preventScroll: true });
+}
+
+function focusActive(): void {
+  menu.value?.querySelector<HTMLElement>(`[data-index="${activeIndex.value}"]`)?.focus();
+}
+
+function choose(value: string): void {
+  emit("select", value);
+  close();
+}
+
+function onTriggerClick(event: MouseEvent): void {
+  if (open.value) {
+    close(false);
+    return;
+  }
+  show(event.clientX, event.clientY, event.detail === 0);
+}
+
+function onMenuKeydown(event: KeyboardEvent): void {
+  const count = props.options.length;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    close();
+    return;
+  }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    activeIndex.value = (activeIndex.value + step + count) % count;
+    focusActive();
+    return;
+  }
+  if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    activeIndex.value = event.key === "Home" ? 0 : count - 1;
+    focusActive();
+  }
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!open.value)
+    return;
+  const target = event.target as Node;
+  if (menu.value?.contains(target) || trigger.value?.contains(target))
+    return;
+  close(false);
+}
+
+onMounted(() => document.addEventListener("pointerdown", onDocumentPointerDown, true));
+onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPointerDown, true));
+</script>
+
+<template>
+  <button
+    :id="id"
+    ref="trigger"
+    type="button"
+    class="setting-row choice-menu-trigger"
+    :aria-haspopup="'listbox'"
+    :aria-expanded="open"
+    :aria-labelledby="`${id}-label`"
+    @click="onTriggerClick"
+  >
+    <span class="setting-icon"><Icon :name="icon" /></span>
+    <span class="row-copy"><strong :id="`${id}-label`">{{ label }}</strong></span>
+    <span class="setting-value">{{ current }}</span>
+    <Icon name="chevron-down" class="chevron" />
+  </button>
+
+  <Teleport to="body">
+    <div
+      v-if="open"
+      ref="menu"
+      class="choice-menu"
+      role="listbox"
+      :aria-activedescendant="activeId"
+      :aria-label="label"
+      @keydown="onMenuKeydown"
+    >
+      <button
+        v-for="(option, index) in options"
+        :id="`${id}-option-${index}`"
+        :key="option.value"
+        type="button"
+        role="option"
+        :data-index="index"
+        :aria-selected="option.value === value"
+        class="choice-menu-item"
+        :tabindex="index === activeIndex ? 0 : -1"
+        @click="choose(option.value)"
+        @pointermove="activeIndex = index"
+      >
+        <Icon v-if="option.value === value" name="check" />
+        <span>{{ option.label }}</span>
+      </button>
+    </div>
+  </Teleport>
+</template>
