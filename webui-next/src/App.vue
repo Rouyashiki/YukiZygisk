@@ -1,30 +1,62 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { DEFAULT_CONFIG, DEFAULT_STATUS, getRuntimeMode } from "./lib/api";
-import { api } from "./lib/api";
-import type { Config, Status } from "./lib/types";
+import { onMounted } from "vue";
+import DetailDialog from "./components/DetailDialog.vue";
+import Icon from "./components/Icon.vue";
+import Ripple from "./components/Ripple.vue";
+import ToastStack from "./components/ToastStack.vue";
+import { t } from "./lib/translate";
+import { bootHost, selectTab, state, TABS } from "./store/webui";
+import AboutView from "./views/AboutView.vue";
+import ModulesView from "./views/ModulesView.vue";
+import SettingsView from "./views/SettingsView.vue";
+import StatusView from "./views/StatusView.vue";
 
-const mode = getRuntimeMode();
-const status = ref<Status>({ ...DEFAULT_STATUS });
-const config = ref<Config>({ ...DEFAULT_CONFIG });
-const error = ref("");
-
-onMounted(async () => {
-  try {
-    status.value = await api.getStatus();
-    config.value = await api.loadConfig();
-  } catch (cause) {
-    error.value = String(cause);
-  }
-});
+onMounted(bootHost);
 </script>
 
 <template>
-  <main>
-    <h1>YukiZygisk</h1>
-    <p>runtime: {{ mode }}</p>
-    <p>kernel alive: {{ status.kernel_alive }} · modules: {{ status.modules.length }}</p>
-    <p>denylist mode: {{ config.denylist_mode }}</p>
-    <p v-if="error">{{ error }}</p>
-  </main>
+  <div class="app-shell">
+    <div class="workspace">
+      <nav class="side-nav" :aria-label="t('nav.status')">
+        <button
+          v-for="tab in TABS"
+          :id="`nav-side-${tab.id}`"
+          :key="tab.id"
+          type="button"
+          class="nav-item"
+          :aria-current="tab.id === state.tab ? 'page' : undefined"
+          @click="selectTab(tab.id)"
+        >
+          <span class="nav-icon"><Icon :name="tab.icon" /><Ripple :html-for="`nav-side-${tab.id}`" /></span>
+          <span class="nav-label">{{ t(`nav.${tab.id}`) }}</span>
+        </button>
+      </nav>
+      <main class="page">
+        <div class="page-heading">
+          <h1 id="page-title">{{ t(`nav.${state.tab}`) }}</h1>
+          <small id="page-version">{{ state.meta.version }}</small>
+        </div>
+        <div v-show="state.tab === 'status'" id="view-status" class="view"><StatusView /></div>
+        <div v-show="state.tab === 'modules'" id="view-modules" class="view"><ModulesView /></div>
+        <div v-show="state.tab === 'settings'" id="view-settings" class="view"><SettingsView /></div>
+        <div v-show="state.tab === 'about'" id="view-about" class="view"><AboutView /></div>
+      </main>
+    </div>
+    <nav class="bottom-nav" :aria-label="t('nav.status')">
+      <button
+        v-for="tab in TABS"
+        :id="`nav-bottom-${tab.id}`"
+        :key="tab.id"
+        type="button"
+        class="nav-item"
+        :aria-current="tab.id === state.tab ? 'page' : undefined"
+        @click="selectTab(tab.id)"
+      >
+        <span class="nav-icon"><Icon :name="tab.icon" /><Ripple :html-for="`nav-bottom-${tab.id}`" /></span>
+        <span class="nav-label">{{ t(`nav.${tab.id}`) }}</span>
+      </button>
+    </nav>
+  </div>
+  <ToastStack />
+  <DetailDialog />
 </template>
