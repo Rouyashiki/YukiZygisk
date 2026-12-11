@@ -24,6 +24,7 @@ function onLinkClick(event: MouseEvent): void {
   <component
     :is="href ? 'a' : interactive ? 'button' : 'div'"
     class="setting-row"
+    :class="{ 'has-detail': detail }"
     :type="interactive && !href ? 'button' : undefined"
     :href="href"
     :target="href ? '_blank' : undefined"

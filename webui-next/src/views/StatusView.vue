@@ -94,8 +94,7 @@ const runtimeItems = computed(() => [
     </SettingsRow>
   </div>
 
-  <Section :title="t('status.zygoteMonitor')">
-    <template #trailing><small>{{ zygotes.length }}</small></template>
+  <Section :title="t('status.zygoteMonitor')" :count="zygotes.length">
     <div class="setting-list">
       <SettingsRow
         v-for="item in zygotes"

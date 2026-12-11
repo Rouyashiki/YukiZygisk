@@ -225,7 +225,6 @@ export const translations: Record<Language, Record<string, string>> = {
     "about.credits": "Thanks",
     "about.contributors": "Main contributors",
     "about.wallRegion": "Contributor wall",
-    "about.contributorsHint": "Drag or pinch to explore, tap an avatar to open the profile.",
   },
   "zh-CN": {
     "settings.fixedPolicy": "固定 SELinux 策略",
@@ -421,6 +420,5 @@ export const translations: Record<Language, Record<string, string>> = {
     "about.credits": "感谢名单",
     "about.contributors": "主要贡献者",
     "about.wallRegion": "贡献者墙",
-    "about.contributorsHint": "拖动或双指缩放浏览，点击头像打开主页。",
   },
 };

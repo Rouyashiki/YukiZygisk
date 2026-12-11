@@ -22,7 +22,7 @@ function onChange(checked: boolean): void {
 
 <template>
   <div
-    class="setting-row"
+    class="setting-row has-detail"
     :data-setting="configKey"
     :data-checked="selected()"
     :aria-disabled="!state.configReady"

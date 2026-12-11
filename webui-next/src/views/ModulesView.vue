@@ -150,7 +150,7 @@ watch(
 
   <template v-else>
     <div class="module-heading">
-      <h2>{{ heading }} <span class="module-heading-count">· {{ rows.length }}</span></h2>
+      <h2>{{ heading }} <span class="section-count">· {{ rows.length }}</span></h2>
       <div v-if="native" class="module-view-tabs" role="group" :aria-label="t('status.nativeSwitchView')">
         <button
           type="button"
