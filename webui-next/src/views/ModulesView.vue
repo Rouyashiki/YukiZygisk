@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import EmptyState from "../components/EmptyState.vue";
-import Icon from "../components/Icon.vue";
 import Section from "../components/Section.vue";
 import SegmentButton from "../components/SegmentButton.vue";
+import SettingsRow from "../components/SettingsRow.vue";
 import StateBadge from "../components/StateBadge.vue";
 import { animateSurface } from "../lib/animation";
 import { t } from "../lib/translate";
@@ -86,6 +86,7 @@ watch(
     <SegmentButton label="Zygisk" :selected="!native" data-module-kind="zygisk" @click="setModuleKind('zygisk')" />
     <SegmentButton label="Native" :selected="native" data-module-kind="native" @click="setModuleKind('native')" />
   </div>
+
   <Section :title="t(native ? 'status.nativeInjections' : 'status.modules')">
     <template v-if="native" #trailing>
       <div class="segmented" :aria-label="t('status.nativeSwitchView')">
@@ -105,36 +106,32 @@ watch(
     </template>
     <template v-else #trailing><small>{{ state.status.modules.length }}</small></template>
 
-    <div class="row-list module-list">
-      <template v-if="rows.length">
-        <button
-          v-for="row in rows"
-          :key="row.key"
-          type="button"
-          class="list-row"
-          :aria-label="`${row.title}, ${t('common.details')}`"
-          @click="openDetail(row.target)"
-        >
-          <div class="row-symbol" :class="{ native: native }">
-            <Icon :name="row.symbol" />
-          </div>
-          <div class="row-copy">
-            <strong>{{ row.title }}</strong>
-            <small>{{ row.subtitle }}</small>
-            <small v-if="row.note" class="evidence-note">{{ row.note }}</small>
-          </div>
-          <div class="row-trailing">
+    <div class="module-list setting-list">
+      <SettingsRow
+        v-for="row in rows"
+        :key="row.key"
+        interactive
+        chevron
+        :icon="row.symbol"
+        :title="row.title"
+        :detail="row.subtitle"
+        @click="openDetail(row.target)"
+      >
+        <template #trailing>
+          <span class="row-trailing">
             <StateBadge :value="row.value" />
             <template v-if="row.trailing">
               <StateBadge :value="row.trailing.lifetime" />
               <code>PID {{ row.trailing.pid }}</code>
             </template>
-          </div>
-          <Icon name="chevron-right" class="chevron" />
-        </button>
-      </template>
+          </span>
+        </template>
+        <template v-if="row.note" #end>
+          <small class="evidence-note">{{ row.note }}</small>
+        </template>
+      </SettingsRow>
       <EmptyState
-        v-else
+        v-if="!rows.length"
         :message="t(!native ? 'status.noModules' : state.nativeView === 'module' ? 'status.noNativeModules' : 'status.noNativeInjections')"
       />
     </div>
