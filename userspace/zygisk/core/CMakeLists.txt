@@ -45,6 +45,7 @@ endif()
 
 # Each Core owns private YukiConnector, YukiLinker, YukiPLT and YukiIhook state until retirement.
 set(YUKICONNECTOR_LIBRARY_TYPE STATIC CACHE STRING "" FORCE)
+set(YUKIPLT_EMBEDDED ON)
 set(YUKICONNECTOR_WITH_LINKER ON CACHE STRING "" FORCE)
 set(YUKICONNECTOR_WITH_PLT ON CACHE STRING "" FORCE)
 set(YUKICONNECTOR_WITH_IHOOK ON CACHE STRING "" FORCE)
@@ -58,9 +59,6 @@ if(NOT DEFINED ANDROID_ABI)
     set(ANDROID_ABI "${CMAKE_ANDROID_ARCH_ABI}")
 endif()
 add_subdirectory(../third_party/yukiconnector ${CMAKE_BINARY_DIR}/yukiconnector EXCLUDE_FROM_ALL)
-set_source_files_properties(src/core.cpp src/hook.cpp src/hyos_runtime.cpp
-    src/process_maps.cpp src/linker_runtime.cpp
-    src/native_bionic.cpp src/exit_cleanup.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
 
 add_library(zygisk SHARED
     ../endpoint.cpp
@@ -162,6 +160,11 @@ target_link_options(yukizncore PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/yuk
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Oz>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=full>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--icf=safe>")
+
+foreach(core_target IN ITEMS zygisk yukizncore)
+    target_compile_options(${core_target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/src/no_exceptions.hpp>")
+endforeach()
 
 # Publish a stripped SDK bootstrap beside both Core artifacts.
 set_target_properties(yukilinker_bootstrap PROPERTIES

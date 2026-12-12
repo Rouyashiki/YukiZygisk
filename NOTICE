@@ -61,23 +61,23 @@ Third-party components
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the submodule
     userspace/zygisk/third_party/yukiconnector.
-    Source: https://github.com/Rouyashiki/YukiConnector/tree/0d0b72b1c695c1ccf85ce4fd58997e1750580539
+    Source: https://github.com/Rouyashiki/YukiConnector/tree/efdd02c092442e37122847dfbd22273b3fbd28a5
   - YukiPLT is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the nested submodule
     userspace/zygisk/third_party/yukiconnector/third_party/yukiplt.
-    Source: https://github.com/Rouyashiki/YukiPLT/tree/192e93119f14a52a7d28065834c8cddd6af01217
+    Source: https://github.com/Rouyashiki/YukiPLT/tree/94dca61f3c8ae5ec69e663d427104e3647191371
   - YukiIhook is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the nested submodule
     userspace/zygisk/third_party/yukiconnector/third_party/yukiihook.
     This distribution includes YukiIhook's built-in XZ decoder for .gnu_debugdata.
-    Source: https://github.com/Rouyashiki/YukiIhook/tree/fc5b42cb29b77dad0277fe4722305d23be8e4598
+    Source: https://github.com/Rouyashiki/YukiIhook/tree/24900f99b56fd0769e1b5f2305fd8f9382ef61ab
   - YukiLinker is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source, LICENSE and NOTICE are pinned in the nested submodule
     userspace/zygisk/third_party/yukiconnector/third_party/yukilinker.
-    Source: https://github.com/Rouyashiki/YukiLinker/tree/7ec855b9cf6e00f3f28cfc82f6aa6f0774547bb9
+    Source: https://github.com/Rouyashiki/YukiLinker/tree/2c063de21e507b87e73b3ace65d77ce38181677e
   - The AArch64 TLSDESC resolver assembly includes work from the Android Open
     Source Project under its original BSD license. Copyright (c) 2019 The
     Android Open Source Project. The complete notice is retained in
