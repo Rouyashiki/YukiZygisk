@@ -3,7 +3,7 @@
 The standalone runtime ports the SDK integration from
 [`Rouyashiki/YukiSU@55bda3ee`](https://github.com/Rouyashiki/YukiSU/commit/55bda3eee71ed46ab70f24c785712b8285915527).
 The YukiLinker SDK is integrated via the pinned `YukiConnector` submodule
-(`de3712346be612e96dd1f94f86683f5f792dd4b7` under
+(`7ec855b9cf6e00f3f28cfc82f6aa6f0774547bb9` under
 `third_party/yukiconnector/third_party/yukilinker`).
 Each ordinary and native Core links its own private static SDK runtime through
 `YukiConnector::yukiconnector`; the temporary first stage is
