@@ -21,6 +21,7 @@
 #include "load_config.hpp"
 #include "loader_handoff.hpp"
 #include "log.hpp"
+#include "module_exceptions.hpp"
 #include "solist.hpp"
 #include "text_cow_discard.hpp"
 #include "userspace/zygisk/daemon/zygiskd.hpp"
@@ -106,6 +107,7 @@ struct Module {
   yukizygisk::CheckedVector<ModulePltRequest> plt_pending;
   yukizygisk::CheckedVector<std::unique_ptr<ModulePltGroup>> plt_groups;
   bool plt_registration_failed = false;
+  bool callback_failed = false;
   uint32_t option = 0; // zygisk::Option bits set via setOption
   CoreApiTable api{};  // per-module, filled by RegisterModuleImpl
 };
@@ -528,6 +530,13 @@ private:
   yukizygisk::plt_lifecycle::ExternalScope external_;
   yukizygisk::linker::Execution execution_;
 };
+
+void quarantine_module(Module &module, const char *phase) {
+  module.callback_failed = true;
+  module.abi = nullptr;
+  LOGE("module %d threw in %s; disabling callbacks and retaining library",
+       module.id, phase);
+}
 
 bool api_exempt_fd(int fd) { return zygisk_exempt_fd(fd); }
 
@@ -1433,8 +1442,9 @@ bool register_loaded_module(Module &m, uint32_t index, const char *module_id,
   g_loading_id = static_cast<int>(index);
   {
     ModuleCallbackScope callback(m);
-    if (callback)
-      entry(reinterpret_cast<api_table *>(&m.api), env);
+    if (callback && !yukizygisk::module_exceptions::entry(
+                        entry, reinterpret_cast<api_table *>(&m.api), env))
+      quarantine_module(m, "zygisk_module_entry");
   }
   g_plt_callback_tid.store(0, std::memory_order_release);
   g_cur = nullptr;
@@ -1442,6 +1452,10 @@ bool register_loaded_module(Module &m, uint32_t index, const char *module_id,
   if (!yukizygisk::plt_lifecycle::dispatch_allowed()) {
     record_module_outcome(index, module_id, YZ_RUNTIME_STATE_FAILED);
     return false;
+  }
+  if (m.callback_failed) {
+    record_module_outcome(index, module_id, YZ_RUNTIME_STATE_FAILED);
+    return true;
   }
   if (m.version == 0) {
     m.option |= 1u << zygisk::DLCLOSE_MODULE_LIBRARY;
@@ -1806,7 +1820,8 @@ void unload_requested_modules(JNIEnv *env) {
     if (!yukizygisk::plt_lifecycle::dispatch_allowed())
       return;
     auto &m = g_modules[remaining - 1];
-    if (!m.library.retained() ||
+    // A failed callback may already have published hooks or module pointers.
+    if (m.callback_failed || !m.library.retained() ||
         !(m.option & (1u << zygisk::DLCLOSE_MODULE_LIBRARY)))
       continue;
     if (!module_plt_can_unload(m) || !zygisk_restore_module_hooks(env, m.id)) {
@@ -1863,9 +1878,11 @@ void run_app_pre_impl(zygisk::AppSpecializeArgs *args) {
       ModuleCallbackScope callback(m);
       if (!callback)
         break;
-      m.abi->preAppSpecialize(m.abi->impl,
-                              reinterpret_cast<zygisk::AppSpecializeArgs *>(
-                                  app_args_for(m, args, &v1args)));
+      if (!yukizygisk::module_exceptions::pre_app(
+              m.abi->preAppSpecialize, m.abi->impl,
+              reinterpret_cast<zygisk::AppSpecializeArgs *>(
+                  app_args_for(m, args, &v1args))))
+        quarantine_module(m, "preAppSpecialize");
     }
   g_plt_callback_tid.store(0, std::memory_order_release);
   g_cur = nullptr;
@@ -1900,9 +1917,11 @@ void run_app_post_impl(JNIEnv *env, const zygisk::AppSpecializeArgs *args) {
       ModuleCallbackScope callback(m);
       if (!callback)
         break;
-      m.abi->postAppSpecialize(
-          m.abi->impl, reinterpret_cast<const zygisk::AppSpecializeArgs *>(
-                           app_args_for(m, mut, &v1args)));
+      if (!yukizygisk::module_exceptions::post_app(
+              m.abi->postAppSpecialize, m.abi->impl,
+              reinterpret_cast<const zygisk::AppSpecializeArgs *>(
+                  app_args_for(m, mut, &v1args))))
+        quarantine_module(m, "postAppSpecialize");
     }
   g_plt_callback_tid.store(0, std::memory_order_release);
   g_cur = nullptr;
@@ -1939,7 +1958,9 @@ void run_server_pre_impl(zygisk::ServerSpecializeArgs *args) {
       ModuleCallbackScope callback(m);
       if (!callback)
         break;
-      m.abi->preServerSpecialize(m.abi->impl, args);
+      if (!yukizygisk::module_exceptions::pre_server(m.abi->preServerSpecialize,
+                                                     m.abi->impl, args))
+        quarantine_module(m, "preServerSpecialize");
     }
   }
   g_plt_callback_tid.store(0, std::memory_order_release);
@@ -1960,7 +1981,9 @@ void run_server_post_impl(JNIEnv *env,
       ModuleCallbackScope callback(m);
       if (!callback)
         break;
-      m.abi->postServerSpecialize(m.abi->impl, args);
+      if (!yukizygisk::module_exceptions::post_server(
+              m.abi->postServerSpecialize, m.abi->impl, args))
+        quarantine_module(m, "postServerSpecialize");
     }
   g_plt_callback_tid.store(0, std::memory_order_release);
   g_cur = nullptr;

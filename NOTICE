@@ -61,7 +61,7 @@ Third-party components
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the submodule
     userspace/zygisk/third_party/yukiconnector.
-    Source: https://github.com/Rouyashiki/YukiConnector/tree/efdd02c092442e37122847dfbd22273b3fbd28a5
+    Source: https://github.com/Rouyashiki/YukiConnector/tree/9949e079e075c5cead2fc7510f239635976a85c3
   - YukiPLT is distributed under Apache-2.0.
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source and LICENSE are pinned in the nested submodule
@@ -77,7 +77,7 @@ Third-party components
     Copyright 2026 Rouyashiki <https://rouyashiki.org>.
     Its source, LICENSE and NOTICE are pinned in the nested submodule
     userspace/zygisk/third_party/yukiconnector/third_party/yukilinker.
-    Source: https://github.com/Rouyashiki/YukiLinker/tree/2c063de21e507b87e73b3ace65d77ce38181677e
+    Source: https://github.com/Rouyashiki/YukiLinker/tree/95738151d6a9971f076f3e49b20d68510aca32a3
   - The AArch64 TLSDESC resolver assembly includes work from the Android Open
     Source Project under its original BSD license. Copyright (c) 2019 The
     Android Open Source Project. The complete notice is retained in

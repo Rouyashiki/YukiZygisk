@@ -119,6 +119,17 @@ void *app_args_for(Module &, zygisk::AppSpecializeArgs *args,
                    AppSpecializeArgs_v1 *) {
   return args;
 }
+// This fixture exercises manager publication with no module callbacks.
+namespace yukizygisk::module_exceptions {
+bool post_app(void (*)(void *, const zygisk::AppSpecializeArgs *), void *,
+              const zygisk::AppSpecializeArgs *) noexcept {
+  assert(false && "unexpected module callback in the zero-module fixture");
+  return false;
+}
+} // namespace yukizygisk::module_exceptions
+void quarantine_module(Module &, const char *) {
+  assert(false && "unexpected module quarantine in the zero-module fixture");
+}
 void unload_requested_modules(JNIEnv *) {}
 void yz_drop_runtime_header_pages() {}
 void zd_load_config() {}

@@ -3,11 +3,16 @@
 The standalone runtime ports the SDK integration from
 [`Rouyashiki/YukiSU@55bda3ee`](https://github.com/Rouyashiki/YukiSU/commit/55bda3eee71ed46ab70f24c785712b8285915527).
 The YukiLinker SDK is integrated via the pinned `YukiConnector` submodule
-(`2c063de21e507b87e73b3ace65d77ce38181677e` under
+(`95738151d6a9971f076f3e49b20d68510aca32a3` under
 `third_party/yukiconnector/third_party/yukilinker`).
 Each ordinary and native Core links its own private static SDK runtime through
 `YukiConnector::yukiconnector`; the temporary first stage is
 `libyloader64.so` or `libyloader32.so`.
+
+The same registered library supplies the external-module exception boundary.
+Core retains a separate reference for that service through callback retirement.
+See [exception handling](EXCEPTIONS.md) for failure reporting and thread-lifetime
+requirements.
 
 ## Module ownership
 

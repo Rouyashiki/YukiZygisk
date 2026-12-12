@@ -161,7 +161,19 @@ target_link_options(yukizncore PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/yuk
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=full>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--icf=safe>")
 
+# Keep exception metadata and direct external calls outside business-code LTO.
+add_library(module_exceptions OBJECT src/module_exceptions.cpp)
+set_target_properties(module_exceptions PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    INTERPROCEDURAL_OPTIMIZATION FALSE)
+target_compile_options(module_exceptions PRIVATE
+    "$<$<NOT:$<CONFIG:Debug>>:-Oz>"
+    -fexceptions -fno-rtti -fno-lto -fvisibility=hidden
+    -ffunction-sections -fdata-sections -fno-stack-protector
+    -fno-c++-static-destructors)
+
 foreach(core_target IN ITEMS zygisk yukizncore)
+    target_sources(${core_target} PRIVATE $<TARGET_OBJECTS:module_exceptions>)
     target_compile_options(${core_target} PRIVATE
         "$<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/src/no_exceptions.hpp>")
 endforeach()
