@@ -1466,7 +1466,9 @@ int connect(Deadline, bool) {
   errno = ECONNREFUSED;
   return -1;
 }
-bool read_snapshot(yz_child_snapshot &snapshot) {
+bool read_snapshot(yz_child_snapshot &snapshot, uintptr_t *out_page_addr) {
+  if (out_page_addr != nullptr)
+    *out_page_addr = 0;
   if (!g_fake_snap_ok)
     return false;
   snapshot = g_fake_snap;
@@ -1519,8 +1521,11 @@ static bool write_all(int, const void *, size_t) { return false; }
 static bool read_all(int, void *, size_t) { return false; }
 static void zd_load_config() {}
 static bool zd_get_flags_legacy(int, uint32_t *) { return false; }
+static int g_prctl_calls = 0;
 static int fake_prctl(int option, ...) {
-  if (static_cast<uint32_t>(option) != YZ_PRCTL_CHILD_OPTION)
+  ++g_prctl_calls;
+  if (g_fake_snap.prctl_option == 0 ||
+      static_cast<uint32_t>(option) != g_fake_snap.prctl_option)
     return -1;
   va_list ap;
   va_start(ap, option);
@@ -1659,6 +1664,7 @@ int main() {
   g_fake_snap.size = sizeof(g_fake_snap);
   g_fake_snap.flags = YZ_SNAP_F_VALID;
   g_fake_snap.manager_appid = YZ_SNAPSHOT_MANAGER_NONE;
+  g_fake_snap.prctl_option = 0x3580a4c1U;
   g_fake_snap.prctl_cookie = 0x123456789abcdef0ULL;
   yz_config snap_cfg = yukizygisk::config::defaults;
   snap_cfg.denylist_mode = 0;
@@ -1683,6 +1689,17 @@ int main() {
   assert(zd_get_flags(10421, &out_flags) &&
          out_flags == zygiskd::kProcessIsManager);
   assert(g_daemon_connect_attempts == 0);
+
+  const int prctl_before = g_prctl_calls;
+  yz_child_snapshot disarmed = g_fake_snap;
+  disarmed.prctl_option = 0;
+  assert(!try_prctl_query_uid_flags(disarmed, 10420, &out_flags));
+  assert(g_prctl_calls == prctl_before);
+
+  yz_child_snapshot wrong_opt = g_fake_snap;
+  wrong_opt.prctl_option = 0x3580a4c2U;
+  assert(!try_prctl_query_uid_flags(wrong_opt, 10420, &out_flags));
+  assert(g_prctl_calls == prctl_before + 1);
 
   puts("PASS: child log suppression and batch dedup fast path");
   return 0;

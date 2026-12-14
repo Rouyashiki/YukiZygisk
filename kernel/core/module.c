@@ -112,6 +112,7 @@ static void yukizygisk_deactivate_locked(bool skip_bootstrap)
 		yz_stage_events_active = false;
 	}
 	if (yz_stage_lsm_active) {
+		yz_host_mount_exit();
 		yz_host_lsm_exit();
 		yz_stage_lsm_active = false;
 	}

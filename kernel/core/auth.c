@@ -438,7 +438,7 @@ static int yz_auth_check_mappings(struct file *exe, bool admission)
 		if (vma->vm_flags & VM_WRITE)
 			goto out;
 		if (yz_auth_same_image(vma->vm_file, exe)) {
-			if (vma->vm_flags & VM_SHARED)
+			if (vma->vm_flags & (VM_SHARED | VM_MAYSHARE))
 				goto out;
 			mapped = true;
 			if (pc >= vma->vm_start && pc < vma->vm_end)
