@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 OR GPL-2.0 */
 /*
- * YukiZygisk - prctl bootstrap and root control sessions.
+ * YukiZygisk - reboot bootstrap and authenticated root control sessions.
  *
  * License: Author's work under Apache-2.0; when used as a kernel module
  * (or linked with the Linux kernel), GPL-2.0 applies for kernel compatibility.
@@ -26,9 +26,9 @@
 #include "uapi/viola.h"
 #include "uapi/yukizygisk.h"
 
-enum yz_prctl_abi {
-	YZ_PRCTL_ABI_ARM64_WRAPPER,
-	YZ_PRCTL_ABI_DIRECT,
+enum yz_reboot_abi {
+	YZ_REBOOT_ABI_ARM64_WRAPPER,
+	YZ_REBOOT_ABI_DIRECT,
 };
 
 struct yz_control_session {
@@ -38,7 +38,7 @@ struct yz_control_session {
 };
 
 static struct kprobe yz_bootstrap_kp;
-static enum yz_prctl_abi yz_bootstrap_abi;
+static enum yz_reboot_abi yz_bootstrap_abi;
 static bool yz_bootstrap_registered;
 
 /* The probe only queues bounded work. Image reads, hashing and authorization
@@ -79,32 +79,35 @@ static void yz_queue_control_session(void __user *out_fd, bool launcher)
 	}
 }
 
-static int yz_bootstrap_prctl_pre(struct kprobe *kp, struct pt_regs *regs)
+static int yz_bootstrap_reboot_pre(struct kprobe *kp, struct pt_regs *regs)
 {
 #if defined(CONFIG_ARM64)
 	struct pt_regs copied;
 	const struct pt_regs *sysregs = regs;
-	unsigned long option, magic, out_fd;
+	unsigned long magic1, magic2, cmd, out_fd;
 
 	(void)kp;
-	if (yz_bootstrap_abi == YZ_PRCTL_ABI_ARM64_WRAPPER) {
+	if (yz_bootstrap_abi == YZ_REBOOT_ABI_ARM64_WRAPPER) {
 		if (copy_from_kernel_nofault(&copied,
 				(void *)regs->regs[0], sizeof(copied)))
 			return 0;
 		sysregs = &copied;
 	}
-	option = sysregs->regs[0];
+	magic1 = sysregs->regs[0];
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
-	if (yz_bootstrap_abi == YZ_PRCTL_ABI_ARM64_WRAPPER)
-		option = sysregs->orig_x0;
+	if (yz_bootstrap_abi == YZ_REBOOT_ABI_ARM64_WRAPPER)
+		magic1 = sysregs->orig_x0;
 #endif
-	magic = sysregs->regs[1];
-	out_fd = sysregs->regs[2];
-	if ((u32)option == YZ_PRCTL_VIOLA_OPTION &&
-	    (u32)magic == YZ_PRCTL_VIOLA_MAGIC)
+	if ((u32)magic1 != YZ_REBOOT_MAGIC1)
+		return 0;
+	magic2 = sysregs->regs[1];
+	cmd = sysregs->regs[2];
+	out_fd = sysregs->regs[3];
+	if ((u32)cmd != YZ_REBOOT_CMD_OPEN)
+		return 0;
+	if ((u32)magic2 == YZ_REBOOT_VIOLA_MAGIC2)
 		yz_queue_control_session((void __user *)out_fd, true);
-	else if ((u32)option == YZ_PRCTL_CONTROL_OPTION &&
-		 (u32)magic == YZ_PRCTL_CONTROL_MAGIC)
+	else if ((u32)magic2 == YZ_REBOOT_CONTROL_MAGIC2)
 		yz_queue_control_session((void __user *)out_fd, false);
 #else
 	(void)kp;
@@ -113,17 +116,17 @@ static int yz_bootstrap_prctl_pre(struct kprobe *kp, struct pt_regs *regs)
 	return 0;
 }
 
-struct yz_prctl_candidate {
+struct yz_reboot_candidate {
 	const char *symbol;
-	enum yz_prctl_abi abi;
+	enum yz_reboot_abi abi;
 };
 
-static int yz_bootstrap_register_prctl_hook(void)
+static int yz_bootstrap_register_reboot_hook(void)
 {
 #if defined(CONFIG_ARM64)
-	static const struct yz_prctl_candidate candidates[] = {
-		{ "__se_sys_prctl", YZ_PRCTL_ABI_DIRECT },
-		{ "__arm64_sys_prctl", YZ_PRCTL_ABI_ARM64_WRAPPER },
+	static const struct yz_reboot_candidate candidates[] = {
+		{ "__se_sys_reboot", YZ_REBOOT_ABI_DIRECT },
+		{ "__arm64_sys_reboot", YZ_REBOOT_ABI_ARM64_WRAPPER },
 	};
 	int ret = -ENOENT;
 	size_t i;
@@ -131,12 +134,12 @@ static int yz_bootstrap_register_prctl_hook(void)
 	for (i = 0; i < ARRAY_SIZE(candidates); i++) {
 		memset(&yz_bootstrap_kp, 0, sizeof(yz_bootstrap_kp));
 		yz_bootstrap_kp.symbol_name = candidates[i].symbol;
-		yz_bootstrap_kp.pre_handler = yz_bootstrap_prctl_pre;
+		yz_bootstrap_kp.pre_handler = yz_bootstrap_reboot_pre;
 		yz_bootstrap_abi = candidates[i].abi;
 		ret = register_kprobe(&yz_bootstrap_kp);
 		if (!ret) {
 			yz_bootstrap_registered = true;
-			pr_info("yukizygisk: prctl control hook armed on %s\n",
+			pr_info("yukizygisk: reboot control hook armed on %s\n",
 				candidates[i].symbol);
 			return 0;
 		}
@@ -150,7 +153,7 @@ static int yz_bootstrap_register_prctl_hook(void)
 
 int yukizygisk_bootstrap_init(void)
 {
-	return yz_bootstrap_register_prctl_hook();
+	return yz_bootstrap_register_reboot_hook();
 }
 
 void yukizygisk_bootstrap_exit(void)

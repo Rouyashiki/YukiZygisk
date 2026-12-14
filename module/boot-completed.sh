@@ -34,6 +34,7 @@ log() {
 	echo "boot-completed: $*" >>"$LOG_FILE"
 }
 
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_CONFIG_FILE LD_DEBUG LD_DEBUG_OUTPUT
 if "$MODDIR/bin/yzctl" status --json >/dev/null 2>>"$LOG_FILE"; then
 	log "kernel control status ok"
 	exit 0

@@ -99,6 +99,9 @@ enum yz_auth_startup_state {
 static atomic_t yz_auth_startup = ATOMIC_INIT(YZ_AUTH_STARTUP_WAITING);
 static void *yz_auth_manifest;
 static struct viola_manifest_view yz_auth_catalog;
+static u8 yz_auth_ctl_hash[VIOLA_DIGEST_SIZE];
+static u64 yz_auth_ctl_size;
+static bool yz_auth_ctl_known;
 static u64 yz_auth_epoch;
 static u64 yz_auth_generation;
 static int yz_auth_last_error;
@@ -374,6 +377,17 @@ static bool yz_auth_claim_image(const struct yz_auth_session *s,
 	return yz_auth_same_image(s->image, exe);
 }
 
+static bool yz_auth_same_system_mount(const struct path *pinned,
+				      const struct file *file)
+{
+	const struct inode *inode = file_inode(file);
+
+	/* Cloned mount namespaces (e.g. Manager/WebUI root shells) allocate a
+	 * distinct vfsmount over the same read-only system/APEX superblock. */
+	return d_inode(pinned->dentry)->i_sb == inode->i_sb &&
+	       (sb_rdonly(inode->i_sb) || pinned->mnt == file->f_path.mnt);
+}
+
 static bool yz_auth_system_image(const struct file *file)
 {
 	struct inode *inode;
@@ -387,14 +401,14 @@ static bool yz_auth_system_image(const struct file *file)
 	for (i = 0; i < ARRAY_SIZE(yz_auth_system_paths); ++i) {
 		const struct path *path = &yz_auth_system_paths[i];
 
-		if (path->dentry && path->mnt == file->f_path.mnt &&
-		    d_inode(path->dentry) == file_inode(file))
+		if (path->dentry && d_inode(path->dentry) == inode &&
+		    yz_auth_same_system_mount(path, file))
 			return true;
 	}
 	for (i = 0; i < ARRAY_SIZE(yz_auth_system_roots); ++i) {
 		const struct path *root = &yz_auth_system_roots[i];
 
-		if (root->dentry && root->mnt == file->f_path.mnt &&
+		if (root->dentry && yz_auth_same_system_mount(root, file) &&
 		    yz_auth_is_subdir(file->f_path.dentry, root->dentry))
 			return true;
 	}
@@ -450,18 +464,44 @@ out:
 	return ret;
 }
 
-static int yz_auth_check_current(unsigned int role)
+static bool yz_auth_match_control_digest(const u8 digest[VIOLA_DIGEST_SIZE],
+					 size_t size, bool allow_ctl)
+{
+	if (!viola_verify64(digest, yz_auth_loader_hash))
+		return true;
+	if (!allow_ctl || !yz_auth_ctl_known)
+		return false;
+	return yz_auth_ctl_size == size &&
+	       !viola_verify64(digest, yz_auth_ctl_hash);
+}
+
+static int yz_auth_check_current_control(bool allow_ctl)
 {
 	struct file *exe = yz_get_current_exe_file();
+	u8 digest[VIOLA_DIGEST_SIZE];
+	void *bytes = NULL;
+	size_t size;
 	int ret;
 
 	if (!exe)
 		return -EACCES;
-	ret = yz_auth_freeze(exe, role, false);
-	if (!ret) {
-		ret = yz_auth_check_mappings(exe, true);
-		allow_write_access(exe);
+	ret = deny_write_access(exe);
+	if (ret) {
+		fput(exe);
+		return ret;
 	}
+	ret = yz_auth_read_image(exe, &bytes, &size);
+	if (!ret) {
+		if (((u8 *)bytes)[EI_CLASS] != ELFCLASS64)
+			ret = -ENOEXEC;
+		else if (viola_hash(digest, bytes, size) ||
+			 !yz_auth_match_control_digest(digest, size, allow_ctl))
+			ret = -EKEYREJECTED;
+		kvfree(bytes);
+	}
+	if (!ret)
+		ret = yz_auth_check_mappings(exe, true);
+	allow_write_access(exe);
 	fput(exe);
 	return ret;
 }
@@ -574,7 +614,7 @@ struct yz_auth_session *yz_auth_open(bool launcher)
 			if (original_loader_alive)
 				goto fail;
 		}
-		ret = yz_auth_check_current(VIOLA_ROLE_VIOLA);
+		ret = yz_auth_check_current_control(false);
 		if (ret)
 			goto fail;
 		if ((yz_auth_initial_claimed || task_tgid(current) != yz_auth_loader_pid ||
@@ -583,6 +623,10 @@ struct yz_auth_session *yz_auth_open(bool launcher)
 			goto fail;
 		}
 		role = YZ_VIOLA_LAUNCHER64;
+	} else {
+		ret = yz_auth_check_current_control(true);
+		if (ret)
+			goto fail;
 	}
 	s = yz_auth_alloc(current, role);
 	if (IS_ERR(s)) {
@@ -868,8 +912,21 @@ static int yz_auth_catalog_install(void __user *arg)
 		VIOLA_ABI_ARM64, VIOLA_KMI_ID, &entry) ||
 		viola_manifest_find(&view, VIOLA_ROLE_VIOLA,
 		VIOLA_ABI_ARM64, 0, &entry) ||
-		memcmp(entry.sha512, yz_auth_loader_hash, sizeof(yz_auth_loader_hash))))
+		memcmp(entry.sha512, yz_auth_loader_hash, sizeof(yz_auth_loader_hash)) ||
+		viola_manifest_find(&view, VIOLA_ROLE_CTL,
+		VIOLA_ABI_ARM64, 0, &entry)))
 		ret = -EKEYREJECTED;
+	if (!ret && yz_auth_ctl_known &&
+	    (yz_auth_ctl_size != entry.size ||
+	     viola_verify64(entry.sha512, yz_auth_ctl_hash)))
+		ret = -EKEYREJECTED;
+	if (!ret && !yz_auth_ctl_known) {
+		/* Admit yzctl status/policy diagnostics even if fixed-policy
+		 * latching fails below and leaves catalog_ready false. */
+		memcpy(yz_auth_ctl_hash, entry.sha512, sizeof(yz_auth_ctl_hash));
+		yz_auth_ctl_size = entry.size;
+		yz_auth_ctl_known = true;
+	}
 	if (!ret && yz_auth_manifest) {
 		/* One immutable catalog per loaded KO, including restarts. */
 		if (yz_auth_catalog.size != view.size ||
@@ -1620,7 +1677,7 @@ int yz_auth_init(void)
 		yz_path_put(&yz_auth_tango_path);
 		memset(&yz_auth_tango_path, 0, sizeof(yz_auth_tango_path));
 	}
-	ret = yz_auth_check_current(VIOLA_ROLE_VIOLA);
+	ret = yz_auth_check_current_control(false);
 	if (ret) {
 		yz_auth_error(YZ_VIOLA_STAGE_LOADER, VIOLA_ROLE_VIOLA, ret);
 		pr_err("yukizygisk: Viola loader authentication failed: %d\n", ret);
@@ -1705,4 +1762,7 @@ void yz_auth_exit(void)
 	}
 	kfree(yz_auth_manifest);
 	yz_auth_manifest = NULL;
+	memset(yz_auth_ctl_hash, 0, sizeof(yz_auth_ctl_hash));
+	yz_auth_ctl_size = 0;
+	yz_auth_ctl_known = false;
 }

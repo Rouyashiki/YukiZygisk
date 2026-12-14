@@ -14,8 +14,7 @@
 #include <linux/ioctl.h>
 
 #define YZ_VIOLA_VERSION 2u
-#define YZ_PRCTL_VIOLA_OPTION 0x595a0003u
-#define YZ_PRCTL_VIOLA_MAGIC 0x76696f6cu
+#define YZ_REBOOT_VIOLA_MAGIC2 0x76696f6cu
 #define YZ_VIOLA_RELEASE_SIZE 32u
 
 enum yz_viola_role {

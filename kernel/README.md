@@ -14,14 +14,15 @@ Current state:
 - `feature/tango.c` retains the translated ARM32 bootstrap, and
   `feature/zygote_exit.c` retains generation-bound exit diagnostics.
 - `core/module.c` provides an independent module entry/exit path.
-- `core/bootstrap.c` queues `prctl` control-session requests into process
+- `core/bootstrap.c` queues `reboot` control-session requests into process
   context. It performs no image reads or hashing in the kprobe callback.
 - `core/auth.c` authenticates the compiled Viola image before business hooks,
   checks the signed core catalog, and owns process/mm/generation-bound roles.
   A frozen approved file is required for each daemon exec transition. The main
   daemon delegates a separate limited session for the existing 32-bit path.
 - `core/control.c` exposes the YukiZygisk `YZ_IOCTL_*` UAPI through anonymous
-  FDs. Root query/reload access cannot initialize a daemon or mutate runtime
+  FDs opened only by Viola-authenticated `bin/viola` or `bin/yzctl` callers.
+  Control query/reload access cannot initialize a daemon or mutate runtime
   targets. Queued mutations carry the original authorization generation and
   target mm; owner exit/exec revokes authority independently of FD lifetime.
 - Self-owned loader/core/native payloads are checked from their actual staging

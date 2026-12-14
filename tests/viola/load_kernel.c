@@ -39,7 +39,7 @@ static int fixture_property(const char *name, char *value, uint32_t *serial) {
 }
 
 long fixture_syscall(long number, ...) {
-  if (number == SYS_prctl) {
+  if (number == SYS_reboot) {
     errno = ENOSYS;
     return -1;
   }

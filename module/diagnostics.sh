@@ -503,7 +503,10 @@ yz_diagnostics_export() {
 		collected_legacy_bootstrap=true
 	fi
 	if [ -x "$moddir/bin/yzctl" ] &&
-		"$moddir/bin/yzctl" status --json >"$staging/status.json" 2>/dev/null &&
+		(
+			unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_CONFIG_FILE LD_DEBUG LD_DEBUG_OUTPUT
+			"$moddir/bin/yzctl" status --json
+		) >"$staging/status.json" 2>/dev/null &&
 		[ -s "$staging/status.json" ]; then
 		collected_status=true
 	else

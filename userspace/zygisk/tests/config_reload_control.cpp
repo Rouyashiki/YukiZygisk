@@ -106,21 +106,20 @@ extern "C" int __wrap_renameat(int old_dir, const char *old_name, int new_dir,
 }
 
 extern "C" long __wrap_syscall(long number, ...) {
-  assert(number == SYS_prctl);
+  assert(number == SYS_reboot);
   va_list args;
   va_start(args, number);
-  const auto option = va_arg(args, unsigned long);
-  const auto magic = va_arg(args, unsigned long);
+  const auto magic1 = va_arg(args, unsigned long);
+  const auto magic2 = va_arg(args, unsigned long);
+  const auto cmd = va_arg(args, unsigned long);
   const auto output = va_arg(args, unsigned long);
-  const auto unused1 = va_arg(args, unsigned long);
-  const auto unused2 = va_arg(args, unsigned long);
   va_end(args);
-  assert(option == YZ_PRCTL_CONTROL_OPTION && magic == YZ_PRCTL_CONTROL_MAGIC);
-  assert(output && !unused1 && !unused2);
+  assert(magic1 == YZ_REBOOT_MAGIC1 && magic2 == YZ_REBOOT_CONTROL_MAGIC2);
+  assert(cmd == YZ_REBOOT_CMD_OPEN && output);
 
   const char *mode = std::getenv("YZ_TEST_CONTROL");
   if (!mode)
-    return __real_syscall(number, option, magic, output, unused1, unused2);
+    return __real_syscall(number, magic1, magic2, cmd, output);
 
   auto *delivered_fd = reinterpret_cast<int *>(output);
   if (std::strcmp(mode, "denied") == 0) {
@@ -135,7 +134,7 @@ extern "C" long __wrap_syscall(long number, ...) {
     assert(control_fd >= 0);
     *delivered_fd = control_fd; // Owned and closed by the production Host.
   }
-  errno = EINVAL; // The private prctl delivers its result through out_fd.
+  errno = EINVAL; // The private reboot syscall delivers its result via out_fd.
   return -1;
 }
 

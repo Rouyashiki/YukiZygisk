@@ -28,3 +28,7 @@ target_include_directories(
     ${PROJECT_SOURCE_DIR}/userspace/common
     ${PROJECT_SOURCE_DIR}/userspace/zygisk/daemon
 )
+
+if(ANDROID AND ANDROID_STL STREQUAL "c++_shared")
+  message(FATAL_ERROR "yzctl requires c++_static; no module-provided runtime libraries")
+endif()

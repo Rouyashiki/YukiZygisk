@@ -17,10 +17,9 @@
 #define YZ_NL_GROUP_EVENTS 1
 #define YZ_NL_MSG_EVENT 0x10
 
-#define YZ_PRCTL_BOOTSTRAP_OPTION 0x595a0001
-#define YZ_PRCTL_BOOTSTRAP_MAGIC_YUKIHOOK 0x6b6f6f68696b7579ULL
-#define YZ_PRCTL_CONTROL_OPTION 0x595a0002
-#define YZ_PRCTL_CONTROL_MAGIC 0x797a6374
+#define YZ_REBOOT_MAGIC1 0x595a5242U
+#define YZ_REBOOT_CONTROL_MAGIC2 0x797a6374U
+#define YZ_REBOOT_CMD_OPEN 0U
 
 enum yz_event_type {
 	/* Deprecated: no longer emitted on child UID specialization. */

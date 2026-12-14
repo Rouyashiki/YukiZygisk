@@ -10,6 +10,8 @@
 MODDIR="${0%/*}"
 LOG_FILE="/data/adb/yukizygisk/zygiskd.log"
 
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_CONFIG_FILE LD_DEBUG LD_DEBUG_OUTPUT
+
 echo "YukiZygisk status"
 echo
 if ! "$MODDIR/bin/yzctl" status 2>/dev/null; then
