@@ -33,7 +33,7 @@ test("mock backend answers status, config and metadata without a host", async ()
   assert.equal((await api.saveConfig({ denylist_mode: 2 })).denylist_mode, 2);
   assert.equal((await api.loadConfig()).denylist_mode, 2);
 
-  assert.equal((await api.getModuleMeta()).version, "v0.6.0-10075");
+  assert.equal((await api.getModuleMeta()).version, "v0.7.0-10075");
   assert.equal((await api.getSystemInfo()).selinux, "Enforcing");
   assert.equal(await api.reload(), true);
 });
