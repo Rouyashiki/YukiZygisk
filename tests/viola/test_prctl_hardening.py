@@ -36,9 +36,14 @@ class PrctlHardeningTests(unittest.TestCase):
         disarm_fn = extract_function(mount, "static void yz_mount_prctl_disarm(")
         clear_fn = extract_function(mount, "static void yz_mount_prctl_clear(")
         verify_vma_fn = extract_function(endpoint, "bool yz_endpoint_verify_vma_locked(")
+        pad_flags_fn = extract_function(mount, "static inline vm_flags_t yz_vma_pad_flags(")
+        pad_pages_fn = extract_function(mount, "static inline unsigned long yz_vma_pad_pages(")
+        set_pad_fn = extract_function(mount, "static inline void yz_vma_set_pad_flags_locked(")
+        pad_valid_fn = extract_function(mount, "static inline bool yz_vma_pad_range_valid(")
         eligible_fn = extract_function(mount, "static bool yz_vma_eligible_for_clean_remap(")
         madvise_fn = extract_function(mount, "static u32 yz_vma_flags_to_restore_madvise(")
         adj_fn = extract_function(mount, "static bool yz_adj_vma_blocks_clean_remap(")
+        lock_mm_fn = extract_function(mount, "static int yz_lock_exclusive_mm_for_remap(")
         remap_text_fn = extract_function(mount, "static int yz_remap_clean_text_vma_current(")
         verify_text_fn = extract_function(mount, "static int yz_verify_text_page_current(")
         hook_fn = extract_function(mount, "static int yz_host_task_prctl_hook_impl(")
@@ -89,6 +94,9 @@ typedef struct {{ unsigned int locked; }} spinlock_t;
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE 4096UL
+#define SZ_4K 4096UL
+#define CONFIG_64BIT 1
+#define YZ_HAS_VMA_PAD_FLAGS 1
 #define PAGE_MASK (~(PAGE_SIZE - 1UL))
 #define TASK_SIZE (1ULL << 48)
 #define VM_READ 0x1UL
@@ -105,6 +113,9 @@ typedef struct {{ unsigned int locked; }} spinlock_t;
 #define VM_DONTDUMP 0x4000000UL
 #define VM_HUGEPAGE 0x20000000UL
 #define VM_NOHUGEPAGE 0x40000000UL
+#define VM_MTE_ALLOWED (1UL << 37)
+#define VM_PAD_SHIFT 59
+#define VM_PAD_MASK (0xfUL << VM_PAD_SHIFT)
 #define VM_LOCKED 0x2000UL
 #define GLOBAL_ROOT_UID 0U
 #define MAX_ERRNO 4095
@@ -119,6 +130,7 @@ typedef struct {{ unsigned int locked; }} spinlock_t;
 #define BUILD_BUG_ON(cond) ((void)sizeof(char[1 - 2 * !!(cond)]))
 #define IS_ERR_VALUE(x) unlikely((unsigned long)(void *)(x) >= (unsigned long)-MAX_ERRNO)
 #define pr_warn(...) ((void)0)
+#define pr_warn_once(...) ((void)0)
 
 struct yz_prctl_verify_text_cmd {{
     u64 addr;
@@ -283,8 +295,15 @@ static struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long addr)
 }}
 
 static unsigned mmap_locks;
+static unsigned mmap_write_locks;
 static void mmap_read_lock(struct mm_struct *mm) {{ (void)mm; ++mmap_locks; }}
 static void mmap_read_unlock(struct mm_struct *mm) {{ (void)mm; assert(mmap_locks > 0); --mmap_locks; }}
+static void mmap_write_lock(struct mm_struct *mm) {{ (void)mm; ++mmap_write_locks; }}
+static void mmap_write_unlock(struct mm_struct *mm) {{ (void)mm; assert(mmap_write_locks > 0); --mmap_write_locks; }}
+static unsigned usleep_calls;
+static void usleep_range(unsigned long min, unsigned long max) {{ (void)min; (void)max; ++usleep_calls; }}
+static bool g_fatal_signal;
+static bool fatal_signal_pending(struct task_struct *t) {{ (void)t; return g_fatal_signal; }}
 static struct file *get_file(struct file *f) {{ return f; }}
 static void fput(struct file *f) {{ (void)f; }}
 
@@ -346,8 +365,14 @@ static unsigned vm_mmap_calls;
 static unsigned long vm_mmap(struct file *file, unsigned long addr,
                              unsigned long len, unsigned long prot,
                              unsigned long flag, unsigned long offset) {{
+    struct vm_area_struct *v;
     (void)file; (void)len; (void)prot; (void)flag; (void)offset;
     ++vm_mmap_calls;
+    v = find_vma(g_task.mm, addr);
+    if (v && v->vm_start == addr) {{
+        v->vm_flags &= ~VM_PAD_MASK;
+        v->anon_vma = NULL;
+    }}
     return addr;
 }}
 static const struct cred *yz_host_override_creds(void) {{ return NULL; }}
@@ -377,11 +402,21 @@ static bool yz_host_uid_is_manager(uid_t uid, bool *out) {{
 
 {verify_vma_fn}
 
+{pad_flags_fn}
+
+{pad_pages_fn}
+
+{set_pad_fn}
+
+{pad_valid_fn}
+
 {eligible_fn}
 
 {madvise_fn}
 
 {adj_fn}
+
+{lock_mm_fn}
 
 {remap_text_fn}
 
@@ -565,11 +600,13 @@ int main(void) {{
         (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
         (unsigned long)(uintptr_t)&remap_cmd) == -EBUSY);
     g_nr_threads = 1;
+    usleep_calls = 0;
     assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
         (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
-        (unsigned long)(uintptr_t)&remap_cmd) == -EBUSY);
+        (unsigned long)(uintptr_t)&remap_cmd) == -EXDEV);
+    assert(usleep_calls == 5);
     mm.mm_users.counter = 1;
-    assert(mmap_locks == 0 && g_spin_locks_held == 0);
+    assert(mmap_locks == 0 && mmap_write_locks == 0 && g_spin_locks_held == 0);
 
     verify_text_calls = 0;
     vm_mmap_calls = 0;
@@ -579,7 +616,36 @@ int main(void) {{
     assert(verify_text_calls == 1 && vm_mmap_calls == 1 &&
            remap_cmd.vma_start == text_vma.vm_start &&
            remap_cmd.vma_len == text_vma.vm_end - text_vma.vm_start &&
-           mmap_locks == 0 && g_spin_locks_held == 0);
+           text_vma.anon_vma == NULL &&
+           mmap_locks == 0 && mmap_write_locks == 0 && g_spin_locks_held == 0);
+
+    /* Padded + MTE-allowed text VMA: data page remaps and restores VM_PAD_MASK; pad tail rejected. */
+    text_vma.vm_end = text_vma.vm_start + 4 * PAGE_SIZE;
+    text_vma.vm_flags = VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC |
+                        VM_MTE_ALLOWED | (2UL << VM_PAD_SHIFT);
+    text_vma.anon_vma = (void *)0x1UL;
+    verify_text_calls = 0;
+    vm_mmap_calls = 0;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&remap_cmd) == 0);
+    assert(verify_text_calls == 1 && vm_mmap_calls == 1 &&
+           (text_vma.vm_flags & VM_PAD_MASK) == (2UL << VM_PAD_SHIFT) &&
+           mmap_locks == 0 && mmap_write_locks == 0);
+
+    remap_cmd.addr = text_vma.vm_start + 2 * PAGE_SIZE + 0x100ULL;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&remap_cmd) == -EXDEV);
+    cmd.addr = remap_cmd.addr;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&cmd) == -EINVAL);
+    cmd.addr = 0x40100ULL;
+    remap_cmd.addr = 0x40100ULL;
+    text_vma.vm_end = 0x42000UL;
+    text_vma.vm_flags = VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+    text_vma.anon_vma = (void *)0x1UL;
 
     /* Read-only MAP_SHARED text VMA (r-xs: VM_MAYSHARE without VM_SHARED) is rejected in verify
      * and does not block adjacent clean remap. */
@@ -587,7 +653,8 @@ int main(void) {{
     assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
         (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
         (unsigned long)(uintptr_t)&cmd) == -EINVAL);
-    assert(!yz_adj_vma_blocks_clean_remap(&text_vma, &text_file, 0));
+    assert(!yz_adj_vma_blocks_clean_remap(&text_vma, &text_file, 0, false));
+    assert(!yz_adj_vma_blocks_clean_remap(&text_vma, &text_file, 0, true));
     text_vma.vm_flags = VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
 
     /* Invalid ucmd / faulting copy_from_user chains to orig (-ENOSYS), NOT -EINVAL / -EFAULT. */
