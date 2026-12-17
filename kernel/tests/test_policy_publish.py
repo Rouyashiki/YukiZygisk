@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Exercise KernelSU callback binding, policy publication and temporary leases."""
+"""Exercise host policy detection, callback binding, publication and leases."""
 import os
 from pathlib import Path
 import re
@@ -27,6 +27,17 @@ def run_fixture(test_file, definitions):
 
 
 class PolicyPublishTest(unittest.TestCase):
+    def test_kp_vmap_lookup(self):
+        tests = Path(__file__).resolve().parent
+        root = (tests.parent / 'host/root_impl.c').read_text()
+        run_fixture(tests / 'policy_kp_vmap_test.c', [
+            *re.findall(r'^#define YZ_KP_.*$', root, re.M),
+            re.search(r'struct yz_kp_vmap_area \{.*?struct yz_kp_vmap_node \{.*?\n\};',
+                      root, re.S).group(),
+            root[root.index('struct yz_kp_vmap_cursor {'):
+                 root.index('static bool yz_apatch_detect(')],
+        ])
+
     def test_callback_binding(self):
         tests = Path(__file__).resolve().parent
         ksu = (tests.parent / 'host/policy_ksu.c').read_text()

@@ -37,9 +37,8 @@
 #define YZ_KP_SCAN_CHUNK PAGE_SIZE
 #define YZ_KP_SCAN_OVERLAP YZ_KP_SYMBOL_SIZE
 #define YZ_KP_MAX_SYMBOL_WALK 256
-#define YZ_KP_MAX_SCAN_RANGE (512UL * 1024 * 1024)
 #define YZ_KP_MAX_VMAP_RANGE (64UL * 1024 * 1024)
-#define YZ_KP_MAX_VMAP_AREAS 4096
+#define YZ_KP_MAX_VMAP_AREAS 512
 #define YZ_KP_VM_FLAGS 0x44UL
 #define YZ_KP_SU_NAME "su_get_path"
 
@@ -60,7 +59,6 @@ struct yz_kp_vmap_area {
 		unsigned long subtree_max_size;
 		struct vm_struct *vm;
 	};
-	unsigned long flags;
 };
 
 struct yz_kp_vmap_pool {
@@ -472,145 +470,134 @@ static bool yz_kp_scan_chunk(unsigned long base, const char *buf, size_t len)
 	return false;
 }
 
-static bool yz_kp_scan_range(unsigned long start, unsigned long end,
-			     const char *tag)
-{
-	char *buf;
+struct yz_kp_vmap_cursor {
+	unsigned long head;
 	unsigned long pos;
+};
 
-	if (!yz_valid_kernel_addr(start) || !yz_valid_kernel_addr(end) ||
-	    end <= start || end - start > YZ_KP_MAX_SCAN_RANGE) {
-		pr_warn("yukizygisk: skip KP %s scan, bad range [%lx, %lx)\n",
-			tag, start, end);
+struct yz_kp_scan {
+	char buf[YZ_KP_SCAN_CHUNK + YZ_KP_SCAN_OVERLAP];
+	struct yz_kp_vmap_cursor cursors[];
+};
+
+static bool yz_kp_scan_vmap_area(const struct yz_kp_vmap_area *va, char *buf)
+{
+	struct vm_struct vm;
+	unsigned long size;
+	unsigned long off;
+
+	if (!yz_valid_kernel_addr(va->va_start) ||
+	    !yz_valid_kernel_addr(va->va_end) || va->va_end <= va->va_start)
 		return false;
-	}
 
-	buf = kmalloc(YZ_KP_SCAN_CHUNK + YZ_KP_SCAN_OVERLAP, GFP_KERNEL);
-	if (!buf)
+	size = va->va_end - va->va_start;
+	if (size < YZ_KP_SYMBOL_SIZE || size > YZ_KP_MAX_VMAP_RANGE ||
+	    !yz_valid_kernel_addr((unsigned long)va->vm) ||
+	    !yz_kernel_read_nofault(&vm, (unsigned long)va->vm, sizeof(vm)) ||
+	    (unsigned long)vm.addr != va->va_start || vm.size != size ||
+	    vm.flags != YZ_KP_VM_FLAGS)
 		return false;
 
-	for (pos = start; pos < end; pos += YZ_KP_SCAN_CHUNK) {
-		size_t len = min_t(unsigned long,
-				   YZ_KP_SCAN_CHUNK + YZ_KP_SCAN_OVERLAP,
-				   end - pos);
+	for (off = 0; off < size; off += YZ_KP_SCAN_CHUNK) {
+		unsigned long pos = va->va_start + off;
+		size_t len = min_t(unsigned long, size - off,
+				   YZ_KP_SCAN_CHUNK + YZ_KP_SCAN_OVERLAP);
 
-		if (!yz_kernel_read_nofault(buf, pos, len))
-			continue;
-		if (yz_kp_scan_chunk(pos, buf, len)) {
-			kfree(buf);
-			pr_info("yukizygisk: APatch KP symbol table found in %s range [%lx, %lx)\n",
-				tag, start, end);
+		if (yz_kernel_read_nofault(buf, pos, len) &&
+		    yz_kp_scan_chunk(pos, buf, len))
 			return true;
-		}
 	}
-
-	kfree(buf);
 	return false;
 }
 
-static bool yz_kp_scan_kernel_image(void)
+/*
+ * KP registers a high mapping. Walk the address-sorted busy lists from
+ * their tails, one area per node per round, sharing one probe budget.
+ */
+static bool yz_kp_scan_vmap_lists(unsigned long first_head, unsigned int nr,
+				 unsigned int *remaining)
 {
-	unsigned long start = yz_lookup_callable_quiet("_text");
-	unsigned long end = yz_lookup_callable_quiet("_end");
+	struct yz_kp_scan *scan;
+	bool first = true;
+	bool found = false;
 
-	if (!yz_valid_kernel_addr(start))
-		start = yz_lookup_callable_quiet("_stext");
-
-	return yz_kp_scan_range(start, end, "kernel image");
-}
-
-static bool yz_kp_scan_vmap_list(unsigned long head_addr, const char *tag)
-{
-	struct yz_kp_vmap_area va;
-	struct list_head head;
-	unsigned long pos;
-	int count = 0;
-
-	if (!yz_valid_kernel_addr(head_addr) ||
-	    !yz_kernel_read_nofault(&head, head_addr, sizeof(head)))
+	scan = kmalloc(struct_size(scan, cursors, nr), GFP_KERNEL);
+	if (!scan)
 		return false;
 
-	pos = (unsigned long)head.next;
-	while (yz_valid_kernel_addr(pos) && pos != head_addr &&
-	       count++ < YZ_KP_MAX_VMAP_AREAS) {
-		unsigned long va_addr =
-			pos - offsetof(struct yz_kp_vmap_area, list);
-		struct vm_struct vm;
-		unsigned long size;
+	while (nr && *remaining) {
+		unsigned int active = 0;
+		unsigned int i;
 
-		if (!yz_kernel_read_nofault(&va, va_addr, sizeof(va)))
-			break;
+		for (i = 0; i < nr && *remaining; i++) {
+			struct yz_kp_vmap_cursor cursor;
+			struct yz_kp_vmap_area va;
+			unsigned long addr;
 
-		if (yz_valid_kernel_addr(va.va_start) &&
-		    yz_valid_kernel_addr(va.va_end) &&
-		    va.va_end > va.va_start) {
-			size = va.va_end - va.va_start;
-			if (size >= YZ_KP_SYMBOL_SIZE &&
-			    size <= YZ_KP_MAX_VMAP_RANGE &&
-			    yz_valid_kernel_addr((unsigned long)va.vm) &&
-			    yz_kernel_read_nofault(&vm, (unsigned long)va.vm,
-						   sizeof(vm)) &&
-			    (unsigned long)vm.addr == va.va_start &&
-			    vm.size == size && vm.flags == YZ_KP_VM_FLAGS) {
-				pr_info("yukizygisk: scanning APatch-like vmap [%lx, %lx) caller=%px\n",
-					va.va_start, va.va_end, vm.caller);
-				if (yz_kp_scan_range(va.va_start, va.va_end,
-						     tag))
-					return true;
+			if (first) {
+				struct list_head head;
+
+				cursor.head = first_head +
+					i * sizeof(struct yz_kp_vmap_node);
+				if (!yz_valid_kernel_addr(cursor.head) ||
+				    !yz_kernel_read_nofault(&head, cursor.head,
+							    sizeof(head)))
+					continue;
+				cursor.pos = (unsigned long)head.prev;
+			} else {
+				cursor = scan->cursors[i];
 			}
+			if (cursor.pos == cursor.head ||
+			    !yz_valid_kernel_addr(cursor.pos))
+				continue;
+
+			(*remaining)--;
+			addr = cursor.pos - offsetof(struct yz_kp_vmap_area, list);
+			if (!yz_kernel_read_nofault(&va, addr, sizeof(va)))
+				continue;
+			if (yz_kp_scan_vmap_area(&va, scan->buf)) {
+				found = true;
+				goto out;
+			}
+
+			cursor.pos = (unsigned long)va.list.prev;
+			scan->cursors[active++] = cursor;
 		}
-
-		pos = (unsigned long)va.list.next;
+		first = false;
+		nr = active;
 	}
-
-	return false;
-}
-
-static bool yz_kp_scan_vmap_nodes(void)
-{
-	unsigned long nodes_sym = yz_lookup_callable_quiet("vmap_nodes");
-	unsigned long nr_sym = yz_lookup_callable_quiet("nr_vmap_nodes");
-	struct yz_kp_vmap_node *nodes;
-	unsigned int nr;
-	unsigned int i;
-
-	if (!yz_valid_kernel_addr(nodes_sym) ||
-	    !yz_valid_kernel_addr(nr_sym) ||
-	    !yz_kernel_read_nofault(&nodes, nodes_sym, sizeof(nodes)) ||
-	    !yz_kernel_read_nofault(&nr, nr_sym, sizeof(nr)) ||
-	    !yz_valid_kernel_addr((unsigned long)nodes) || nr == 0 || nr > 1024)
-		return false;
-
-	for (i = 0; i < nr; i++) {
-		unsigned long head_addr = (unsigned long)&nodes[i].busy.head;
-
-		if (yz_kp_scan_vmap_list(head_addr, "vmalloc"))
-			return true;
-	}
-
-	return false;
-}
-
-static bool yz_kp_scan_legacy_vmap_list(void)
-{
-	unsigned long head_addr = yz_lookup_callable_quiet("vmap_area_list");
-
-	if (!yz_valid_kernel_addr(head_addr))
-		return false;
-
-	return yz_kp_scan_vmap_list(head_addr, "vmalloc");
+out:
+	kfree(scan);
+	return found;
 }
 
 static bool yz_kp_scan_symbols(void)
 {
-	if (yz_kp_scan_kernel_image())
-		return true;
-	if (yz_kp_scan_vmap_nodes())
-		return true;
-	if (yz_kp_scan_legacy_vmap_list())
-		return true;
+	unsigned long nodes_sym = yz_lookup_callable_quiet("vmap_nodes");
+	unsigned long nr_sym = yz_lookup_callable_quiet("nr_vmap_nodes");
+	struct yz_kp_vmap_node *nodes;
+	unsigned int remaining = YZ_KP_MAX_VMAP_AREAS;
+	unsigned int nr;
+	unsigned long head;
 
-	pr_info("yukizygisk: APatch KP symbol table not found in scanned memory\n");
+	if (yz_valid_kernel_addr(nodes_sym) && yz_valid_kernel_addr(nr_sym) &&
+	    yz_kernel_read_nofault(&nodes, nodes_sym, sizeof(nodes)) &&
+	    yz_kernel_read_nofault(&nr, nr_sym, sizeof(nr)) &&
+	    yz_valid_kernel_addr((unsigned long)nodes) && nr && nr <= 1024) {
+		head = (unsigned long)&nodes[0].busy.head;
+		if (yz_kp_scan_vmap_lists(head, nr, &remaining))
+			return true;
+	}
+
+	if (remaining) {
+		head = yz_lookup_callable_quiet("vmap_area_list");
+		if (yz_valid_kernel_addr(head) &&
+		    yz_kp_scan_vmap_lists(head, 1, &remaining))
+			return true;
+	}
+
+	pr_info("yukizygisk: APatch KP symbol table not found after checking %u vmalloc areas\n",
+		YZ_KP_MAX_VMAP_AREAS - remaining);
 	return false;
 }
 
