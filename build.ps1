@@ -34,7 +34,7 @@ Environment:
   Node.js 24 and pnpm are required for WebUI packaging.
   ANDROID_SDK_ROOT / ANDROID_HOME
   ANDROID_NDK_HOME / ANDROID_NDK
-  DDK_RELEASE / YZ_DDK_RELEASE (default: 20260828 for docker fallback)
+  DDK_RELEASE / YZ_DDK_RELEASE (default: 20261202)
   YZ_DDK_IMAGE (docker image override for kernel build fallback)
   VIOLA_PYTHON (Python with tools/requirements-viola.txt installed)
   VIOLA_HOST_CC (native host C compiler; default: clang)
@@ -318,27 +318,31 @@ function Build-KernelLkm {
 	}
 
 	Write-Host ">>> [1/4] Build kernel LKM ($target) ..." -ForegroundColor Cyan
+	$ddkTarget = "$target-$script:DdkRelease"
+	$makeArgs = @("VIOLA_KMI_ID=$script:KmiId")
+	if ($target -in @('android15-6.6', 'android16-6.12', 'android17-6.18-kg5', 'android17-6.18-kg6')) {
+		$makeArgs += 'W=1'
+	}
 	$ddkCommand = Ensure-Command 'ddk'
 	if ($ddkCommand) {
-		$ddkArguments = @('build', '--target', $target, '--', "VIOLA_KMI_ID=$script:KmiId")
-		switch ($target) {
-			'android15-6.6' { $ddkArguments += @('W=1') }
-			'android16-6.12' { $ddkArguments += @('W=1') }
-			'android17-6.18' { $ddkArguments += @('W=1') }
-			default { }
+		$ddkHome = if ($env:HOME) { $env:HOME } else { $HOME }
+		$modeFile = Join-Path $ddkHome '.ddk/mode'
+		$ddkRoot = if ($env:DDK_ROOT) { $env:DDK_ROOT } else { '/opt/ddk' }
+		if (-not (Test-Path -LiteralPath $modeFile -PathType Leaf) -and (Test-Path -LiteralPath $ddkRoot -PathType Container)) {
+			Invoke-Native -FilePath $ddkCommand -ArgumentList @('list') -WorkingDirectory $script:RepoRoot | Out-Host
 		}
+		if ((Get-Content -LiteralPath $modeFile -Raw -ErrorAction SilentlyContinue) -cmatch '^local\r?\n?$') {
+			$ddkTarget = $target
+		}
+		$ddkArguments = @('build', '--target', $ddkTarget, '--') + $makeArgs
 		Invoke-Native -FilePath $ddkCommand -ArgumentList $ddkArguments -WorkingDirectory $script:RepoRoot
 	}
 	else {
 		$dockerCommand = Ensure-Command 'docker'
 		if (-not $dockerCommand) { throw 'ddk not found and docker is unavailable. Install ddk or docker to build kernel modules.' }
 
-		$release = if ($env:DDK_RELEASE) { $env:DDK_RELEASE } elseif ($env:YZ_DDK_RELEASE) { $env:YZ_DDK_RELEASE } else { '20260828' }
-		$ddkImage = if ($env:YZ_DDK_IMAGE) { $env:YZ_DDK_IMAGE } else { "ghcr.io/ylarod/ddk:${target}-$release" }
-		$makeExtras = @('make', '-C', 'kernel', "-j$($script:BuildJobs)", 'KDIR=$KDIR', 'CC=clang', "VIOLA_KMI_ID=$script:KmiId")
-		if ($target -in @('android15-6.6', 'android16-6.12', 'android17-6.18')) {
-			$makeExtras += 'W=1'
-		}
+		$ddkImage = if ($env:YZ_DDK_IMAGE) { $env:YZ_DDK_IMAGE } else { "ghcr.io/ylarod/ddk:$ddkTarget" }
+		$makeExtras = @('make', '-C', 'kernel', "-j$($script:BuildJobs)", 'KDIR=$KDIR', 'CC=clang') + $makeArgs
 		$makeCommand = "cd /src && $($makeExtras -join ' ')"
 		$dockerArguments = @(
 			'run', '--platform', 'linux/amd64', '--rm',
@@ -368,8 +372,7 @@ function Prepare-Viola {
 	$ndkLine = Get-Content (Join-Path $script:NdkRoot 'source.properties') | Where-Object { $_ -match '^Pkg.Revision\s*=' } | Select-Object -First 1
 	$ndkRevision = ($ndkLine -replace '^Pkg.Revision\s*=\s*', '').Trim()
 	$stripMode = if ($script:StripAndroid) { 1 } else { 0 }
-	$ddkRelease = if ($env:DDK_RELEASE) { $env:DDK_RELEASE } elseif ($env:YZ_DDK_RELEASE) { $env:YZ_DDK_RELEASE } else { '20260828' }
-	$buildConfig = "api=31;ndk=$ndkRevision;strip=$stripMode;ddk=$ddkRelease"
+	$buildConfig = "api=31;ndk=$ndkRevision;strip=$stripMode;ddk=$script:DdkRelease"
 	$prepareArguments = @('prepare', '--out', $script:ViolaContext, '--profile', $script:ViolaProfile, '--version-code', "$script:VersionCode", '--build-config', $buildConfig)
 	if ($script:ViolaKey) { $prepareArguments += @('--key', $script:ViolaKey) }
 	if ($script:ViolaPublicKey) { $prepareArguments += @('--public-key', $script:ViolaPublicKey) }
@@ -535,6 +538,7 @@ try {
 	$script:RepoRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 	$script:Kmi = (Get-Content -LiteralPath (Join-Path $script:RepoRoot '.ddk-version') -ErrorAction SilentlyContinue | Select-Object -First 1)
 	if (-not $script:Kmi) { $script:Kmi = 'android16-6.12' }
+	$script:DdkRelease = if ($env:DDK_RELEASE) { $env:DDK_RELEASE } elseif ($env:YZ_DDK_RELEASE) { $env:YZ_DDK_RELEASE } else { '20261202' }
 	$script:Abi = 'arm64-v8a'
 	$script:CleanBuild = $false
 	$script:SkipLkm = $false
@@ -586,7 +590,7 @@ try {
 		throw "Invalid KMI: $($script:Kmi)"
 	}
 
-	$kmiNames = @('android12-5.10','android13-5.10','android13-5.15','android14-5.15','android14-6.1','android15-6.6','android16-6.12','android17-6.18')
+	$kmiNames = @('android12-5.10','android13-5.10','android13-5.15','android14-5.15','android14-6.1','android15-6.6','android16-6.12','android17-6.18-kg5','android17-6.18-kg6')
 	$script:KmiId = [Array]::IndexOf($kmiNames, $script:Kmi) + 1
 	if ($script:KmiId -le 0) { throw "Unsupported KMI: $script:Kmi" }
 

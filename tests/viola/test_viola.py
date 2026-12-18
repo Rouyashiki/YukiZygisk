@@ -134,8 +134,6 @@ class ViolaTests(unittest.TestCase):
         viola = note_image(cls.context, 1, 1, 0)
         loader_digest = hashlib.sha512(viola).digest()
         for identity, relative in V.PATHS.items():
-            if identity[0] == 2 and identity[2] != 7:
-                continue
             path = cls.module / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(note_image(cls.context, *identity,
@@ -273,6 +271,29 @@ class ViolaTests(unittest.TestCase):
     def test_embedded_lkmloader(self):
         result = subprocess.run([str(self.loader_fixture)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_android17_kmi_after_installer_pruning(self):
+        releases = {
+            8: ("6.18.21-android17-5-g805aa6adea19-abogki576585092-4k",
+                "6.18.32-android17-0", "6.18.32-android17-005"),
+            9: ("6.18.65-android17-6-gki", "6.18.65-android17-5-android17-6",
+                "6.18.65-android17-10", "6.18.65-android17",
+                "6.18.65-android17-4k-gki", "6.18.65-android17-5rc1", "6.18.65-android17-4294967296"),
+        }
+        for kmi in releases:
+            with tempfile.TemporaryDirectory(dir=self.base) as temporary:
+                module = shutil.copytree(self.module, Path(temporary) / "module")
+                subprocess.run(["sh", "-c", '. "$1" && yz_prune_kmis "$2" "$3"', "sh",
+                                str(ROOT / "module/common.sh"), str(module), V.KMIS[kmi]], check=True)
+                for expected, cases in releases.items():
+                    for release in cases:
+                        with self.subTest(kmi=kmi, release=release):
+                            result = subprocess.run([str(self.kernel_fixture), str(module)],
+                                env=dict(os.environ, VIOLA_FIXTURE_RELEASE=release),
+                                capture_output=True, text=True, check=True, timeout=3)
+                            status, calls = map(int, result.stdout.split())
+                            self.assertEqual(status == 0, expected == kmi, result.stderr)
+                            self.assertEqual(calls, int(expected == kmi))
 
     def test_corrupt_kernel_never_reaches_loading_syscall(self):
         path = self.module / V.PATHS[(2, 1, 7)]

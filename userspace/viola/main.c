@@ -449,16 +449,39 @@ static int module_present(const char *name) {
   return found;
 }
 
+static int android17_uses_kg5(const char *tag) {
+  const char *gen = tag + strlen("android17");
+  if (*gen != '-')
+    return 0;
+  ++gen;
+  size_t len = strcspn(gen, "-");
+  while (len > 1 && *gen == '0') {
+    ++gen;
+    --len;
+  }
+  return len == 1 && *gen >= '0' && *gen <= '5';
+}
+
 static uint32_t detect_kmi(struct package *package) {
   struct utsname uts;
   char name[64];
   unsigned major, minor, android;
   if (uname(&uts))
     return 0;
-  const char *part = strstr(uts.release, "android");
+  /* Match the installer's last numeric Android tag. */
+  const char *part = NULL;
+  for (const char *p = uts.release; (p = strstr(p, "android")); ++p) {
+    char first = p[strlen("android")];
+    if (first >= '0' && first <= '9')
+      part = p;
+  }
   if (sscanf(uts.release, "%u.%u", &major, &minor) == 2 && part &&
       sscanf(part, "android%u", &android) == 1) {
-    snprintf(name, sizeof(name), "android%u-%u.%u", android, major, minor);
+    const char *suffix = "";
+    if (android == 17 && major == 6 && minor == 18)
+      suffix = android17_uses_kg5(part) ? "-kg5" : "-kg6";
+    snprintf(name, sizeof(name), "android%u-%u.%u%s", android, major, minor,
+             suffix);
     int kmi = viola_kmi_id(name);
     return kmi > 0 ? (uint32_t)kmi : 0;
   }

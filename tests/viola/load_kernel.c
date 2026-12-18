@@ -19,14 +19,14 @@ static int init_module_errno;
 
 int fixture_uname(struct utsname *uts) {
   memset(uts, 0, sizeof(*uts));
-  unsigned android = 0, major = 0, minor = 0;
-  const char *kmi = viola_kmi_name(7);
-  if (!kmi || sscanf(kmi, "android%u-%u.%u", &android, &major, &minor) != 3) {
+  const char *release = getenv("VIOLA_FIXTURE_RELEASE");
+  if (!release)
+    release = "6.12.23-android16-3-gki";
+  int len = snprintf(uts->release, sizeof(uts->release), "%s", release);
+  if (len < 0 || (size_t)len >= sizeof(uts->release)) {
     errno = EINVAL;
     return -1;
   }
-  snprintf(uts->release, sizeof(uts->release), "%u.%u.0-android%u-0-gki",
-           major, minor, android);
   return 0;
 }
 
@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
   struct package package = {.dirfd = -1};
   int result = load_package(&package, argv[1]);
   if (!result)
-    result = load_kernel(&package, 7);
+    result = load_kernel(&package, detect_kmi(&package));
   if (package.dirfd >= 0)
     close(package.dirfd);
   printf("%d %d\n", result, calls);

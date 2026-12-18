@@ -49,8 +49,8 @@
 #define YZ_POLICY_PERM_BITS 32
 /* avtab_write_item(): four 16-bit key fields and a 32-bit access vector. */
 #define YZ_POLICY_AVTAB_ALLOWED_SIZE (4 * sizeof(u16) + sizeof(u32))
-/* Audited ACK layouts from android12-5.10 through android17-6.18. */
-#define YZ_POLICY_AVTAB_KMI (VIOLA_KMI_ID >= 1 && VIOLA_KMI_ID <= 8)
+/* Audited ACK layouts from android12-5.10 through android17-6.18-kg6. */
+#define YZ_POLICY_AVTAB_KMI (VIOLA_KMI_ID >= 1 && VIOLA_KMI_ID <= 9)
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 extern int avc_ss_reset(u32 seqno);

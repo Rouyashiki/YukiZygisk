@@ -77,11 +77,22 @@ Build shape:
 ./build.sh kernel --all-kmis
 ```
 
-The default single target is pinned by `.ddk-version`; KMI-tagged outputs are
-written under `build/out/lkm/`.
+The build scripts and CI use DDK container release `20261202` by default.
+In DDK local mode, use the bare KMI names for the compiler mapping and
+kernel directories, including the generation suffix on 6.18. The default
+single target is pinned by `.ddk-version`. KMI-tagged outputs go to
+`build/out/lkm/`.
+
+Android 17 on 6.18 has two incompatible kernel layouts. The installer and
+Viola select `android17-6.18-kg5` for generations 0 through 5 and
+`android17-6.18-kg6` for later or unknown generations. Only a complete
+decimal field after `android17-` identifies a generation. For example,
+`6.18.21-android17-5-4k` selects kg5 and `6.18.65-android17-4k` selects kg6.
+Reinstall the package when changing generations because installation keeps
+only the selected module.
 
 The build first prepares `build/viola` and the final stripped Viola digest.
-Direct kernel builds must provide `VIOLA_KMI_ID` (1 through 7 in the build
+Direct kernel builds must provide `VIOLA_KMI_ID` (1 through 9 in the build
 script's target order); `VIOLA_BUILD_DIR` defaults to the sibling
 `build/viola`. Both the image identity and expected loader digest are preserved
 as ELF notes and checked by the package signer. See the top-level README for

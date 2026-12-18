@@ -14,7 +14,8 @@ else
 KDIR ?= /lib/modules/$(shell uname -r)/build
 KBUILD_ARGS := M=$(CURDIR)
 # Keep Linux 6.18 external-module outputs beside the sources, as on older DDKs.
-ifeq ($(notdir $(patsubst %/,%,$(KDIR))),android17-6.18)
+KMI := $(notdir $(patsubst %/,%,$(KDIR)))
+ifneq ($(filter android17-6.18 android17-6.18-kg5 android17-6.18-kg6,$(KMI)),)
 KBUILD_ARGS += MO=$(CURDIR)
 endif
 

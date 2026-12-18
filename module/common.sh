@@ -15,7 +15,16 @@ yz_detect_kmi() {
 		sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
 
 	[ -n "$yz_android" ] && [ -n "$yz_kernel" ] || return 1
-	printf '%s-%s\n' "$yz_android" "$yz_kernel"
+	yz_kmi="$yz_android-$yz_kernel"
+	if [ "$yz_kmi" = android17-6.18 ]; then
+		# Only a complete generation field from 0 through 5 uses the older ABI.
+		if printf '%s\n' "${yz_release##*android17}" | grep -Eq '^-0*[0-5](-|$)'; then
+			yz_kmi="$yz_kmi-kg5"
+		else
+			yz_kmi="$yz_kmi-kg6"
+		fi
+	fi
+	printf '%s\n' "$yz_kmi"
 }
 
 yz_kmi_ko() {

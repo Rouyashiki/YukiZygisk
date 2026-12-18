@@ -30,6 +30,16 @@ check_kmi "5.15.153-android14-11-gki" "android14-5.15"
 check_kmi "6.1.115-android14-11-gki" "android14-6.1"
 check_kmi "6.6.56-android15-8-gki" "android15-6.6"
 check_kmi "6.12.23-android16-3-gki" "android16-6.12"
+check_kmi "6.18.21-android17-5-g805aa6adea19-abogki576585092-4k" "android17-6.18-kg5"
+check_kmi "6.18.32-android17-0" "android17-6.18-kg5"
+check_kmi "6.18.32-android17-005" "android17-6.18-kg5"
+check_kmi "6.18.65-android17-6-gki" "android17-6.18-kg6"
+check_kmi "6.18.65-android17-5-android17-6" "android17-6.18-kg6"
+check_kmi "6.18.65-android17-10" "android17-6.18-kg6"
+check_kmi "6.18.65-android17" "android17-6.18-kg6"
+check_kmi "6.18.65-android17-4k-gki" "android17-6.18-kg6"
+check_kmi "6.18.65-android17-5rc1" "android17-6.18-kg6"
+check_kmi "6.18.65-android17-4294967296" "android17-6.18-kg6"
 
 if yz_detect_kmi "6.6.56-vendor-kernel" >/dev/null; then
 	echo "non-GKI release unexpectedly produced a KMI" >&2

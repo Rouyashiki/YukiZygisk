@@ -139,11 +139,12 @@ jobs:
           - android14-6.1
           - android15-6.6
           - android16-6.12
-          - android17-6.18
+          - android17-6.18-kg5
+          - android17-6.18-kg6
     uses: ./.github/workflows/ddk-lkm.yml
     with:
       kmi: ${{ matrix.kmi }}
-      ddk_release: "20260828"
+      ddk_release: "20261202"
       viola_context_artifact: yukizygisk-viola-context
 
   build-userspace:
@@ -195,7 +196,8 @@ jobs:
           set -euo pipefail
           bash -n build.sh tests/module-kmi.sh
           sh -n module/*.sh
-          shellcheck build.sh tests/module-kmi.sh module/*.sh
+          shellcheck build.sh tests/ddk-targets.sh tests/module-kmi.sh module/*.sh
+          bash tests/ddk-targets.sh
           ./tests/module-kmi.sh
           python3 tests/module-integrity.py
           python3 tests/module-late-load.py

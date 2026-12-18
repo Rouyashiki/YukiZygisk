@@ -125,14 +125,14 @@ cd /probe
 python3 /probe/prepare.py
 bash /probe/prepare_modpost.sh
 make -C "$KDIR" M=/probe ARCH=arm64 LLVM=1 CC=clang -j8 policydb.o hashtab.o symtab.o ebitmap.o avtab.o conditional.o mls.o context.o
-ld.lld -r --gc-sections -u probe_policydb_read -u probe_policydb_destroy -u probe_policydb_write -u probe_ebitmap_cache_init -u probe_hashtab_cache_init -u probe_avtab_cache_init policydb.o hashtab.o symtab.o ebitmap.o avtab.o conditional.o mls.o context.o -o parser.o_shipped
+ld.lld -r --gc-sections -u probe_policydb_read -u probe_policydb_destroy -u probe_policydb_write -u probe_ebitmap_cache_init -u probe_hashtab_cache_init -u probe_avtab_cache_init policydb.o hashtab.o symtab.o ebitmap.o avtab.o conditional.o mls.o context.o -o parser.o
 printf 'source_/probe/parser.o := /probe/policydb.c\n' > /probe/.parser.o.cmd
 make -C "$KDIR" M=/probe ARCH=arm64 LLVM=1 CC=clang MODPOST=/probe/modpost-tool/modpost modules
 cp "$KDIR/arch/arm64/boot/Image" /probe/Image
 ''', newline='\n')
 run(['docker', 'run', '--rm', '--pull=never', '--entrypoint', 'bash',
      '--mount', f'type=bind,source={out},target=/probe',
-     f'ghcr.io/ylarod/ddk:{args.kmi}-20260828', '/probe/build.sh'], out / 'build.log')
+     f'ghcr.io/ylarod/ddk:{args.kmi}-20261202', '/probe/build.sh'], out / 'build.log')
 if args.build_only:
     raise SystemExit(0)
 (out / 'init.c').write_text('''#define _GNU_SOURCE
@@ -153,11 +153,14 @@ int main(void) {
 ''', newline='\n')
 run(wsl(['aarch64-linux-gnu-gcc', '-static', '-O2', linux(out / 'init.c'), '-o', linux(out / 'init')]), out / 'init.log')
 (out / 'init.cpio').write_bytes(cpio([('init', out / 'init'), ('probe.ko', out / 'policydb_test.ko')]))
+cmdline = 'console=ttyAMA0 rdinit=/init panic=-1 panic_on_warn=1 kasan=on kaslr.disabled=1'
+if args.kmi == 'android17-6.18-kg6':
+    # DDK 6.18.65 warns on writable ICC debugfs strings before /init. Keep panic_on_warn for the probe.
+    cmdline += ' initcall_blacklist=icc_init'
 run(wsl(['timeout', '180', 'qemu-system-aarch64', '-machine', 'virt,gic-version=3,mte=on',
          '-cpu', 'max', '-accel', 'tcg', '-smp', '2', '-m', '1536', '-nodefaults',
          '-nographic', '-serial', 'stdio', '-monitor', 'none', '-nic', 'none', '-no-reboot',
-         '-kernel', linux(out / 'Image'), '-initrd', linux(out / 'init.cpio'), '-append',
-         'console=ttyAMA0 rdinit=/init panic=-1 panic_on_warn=1 kasan=on kaslr.disabled=1']), out / 'guest.log')
+         '-kernel', linux(out / 'Image'), '-initrd', linux(out / 'init.cpio'), '-append', cmdline]), out / 'guest.log')
 text = (out / 'guest.log').read_text(errors='replace')
 if 'POLICYDB_TEST_PASS' not in text or 'POLICYDB_GUEST_PASS' not in text or any(
         s in text for s in ('POLICYDB_TEST_FAIL', 'BUG:', 'WARNING:', 'Kernel panic')):

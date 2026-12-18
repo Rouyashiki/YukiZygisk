@@ -24,6 +24,7 @@ fi
 
 ABI="arm64-v8a"
 KMI="$(cat "$PROJECT_ROOT/.ddk-version" 2>/dev/null || echo android16-6.12)"
+DDK_RELEASE="${DDK_RELEASE:-${YZ_DDK_RELEASE:-20261202}}"
 ANDROID_PLATFORM="android-31"
 ANDROID_NDK="${ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
 SKIP_KERNEL=false
@@ -47,7 +48,8 @@ KMI_TARGETS=(
 	android14-6.1
 	android15-6.6
 	android16-6.12
-	android17-6.18
+	android17-6.18-kg5
+	android17-6.18-kg6
 )
 
 usage() {
@@ -158,6 +160,12 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+# Keep stdin available for DDK's first-run image source prompt.
+SELECTED_KMIS=("$KMI")
+if [[ "$ALL_KMIS" == true ]]; then
+	SELECTED_KMIS=("${KMI_TARGETS[@]}")
+fi
+
 info() {
 	printf '>>> %s\n' "$*"
 }
@@ -235,8 +243,21 @@ check_common_deps() {
 	need_cmd ninja
 }
 
-check_kernel_deps() {
-	need_cmd ddk
+configure_ddk_targets() {
+	local mode_file="$HOME/.ddk/mode"
+	# DDK chooses its mode on first use, before we can select the target name.
+	if [[ ! -f "$mode_file" && -d "${DDK_ROOT:-/opt/ddk}" ]]; then
+		ddk list
+	fi
+	DDK_TARGET_SUFFIX="-$DDK_RELEASE"
+	if [[ -f "$mode_file" && "$(<"$mode_file")" == local ]]; then
+		DDK_TARGET_SUFFIX=""
+	fi
+}
+
+clean_kernel() {
+	ddk clean --target "$1$DDK_TARGET_SUFFIX" >/dev/null ||
+		info "Could not clean DDK target $1$DDK_TARGET_SUFFIX"
 }
 
 check_package_deps() {
@@ -273,18 +294,15 @@ stamp_module_prop() {
 	fi
 }
 
-kernel_targets() {
-	if [[ "$ALL_KMIS" == true ]]; then
-		printf '%s\n' "${KMI_TARGETS[@]}"
-	else
-		printf '%s\n' "$KMI"
-	fi
-}
-
-validate_kmi() {
-	local target="$1"
-	[[ "$target" =~ ^android[0-9]+-[0-9]+\.[0-9]+$ ]] ||
-		die "invalid KMI target: $target"
+kmi_id_for_target() {
+	local index
+	for index in "${!KMI_TARGETS[@]}"; do
+		if [[ "${KMI_TARGETS[$index]}" == "$1" ]]; then
+			echo "$((index + 1))"
+			return
+		fi
+	done
+	die "unsupported KMI: $1"
 }
 
 validate_android_platform() {
@@ -307,33 +325,27 @@ lkm_output_path() {
 
 check_staged_kernels() {
 	local target output
-	while IFS= read -r target; do
-		validate_kmi "$target"
+	for target in "${SELECTED_KMIS[@]}"; do
+		kmi_id_for_target "$target" >/dev/null
 		output="$(lkm_output_path "$target")"
 		[[ -f "$output" ]] || die "missing staged kernel module: $output"
-	done < <(kernel_targets)
+	done
 }
 
 build_one_kernel() {
 	local target="$1"
-	local output
-	validate_kmi "$target"
+	local output kmi_id
+	kmi_id="$(kmi_id_for_target "$target")"
 	output="$(lkm_output_path "$target")"
 
-	info "Build yukizygisk.ko with DDK ($target)"
-	local kmi_id=0 index
-	for index in "${!KMI_TARGETS[@]}"; do
-		[[ "${KMI_TARGETS[$index]}" != "$target" ]] || kmi_id=$((index + 1))
-	done
-	((kmi_id > 0)) || die "unsupported KMI: $target"
+	info "Build yukizygisk.ko with DDK ($target$DDK_TARGET_SUFFIX)"
+	local make_args=(VIOLA_KMI_ID="$kmi_id")
 	case "$target" in
-	android15-6.6 | android16-6.12 | android17-6.18)
-		ddk build --target "$target" -- W=1 VIOLA_KMI_ID="$kmi_id"
-		;;
-	*)
-		ddk build --target "$target" -- VIOLA_KMI_ID="$kmi_id"
+	android15-6.6 | android16-6.12 | android17-6.18-kg[56])
+		make_args+=(W=1)
 		;;
 	esac
+	ddk build --target "$target$DDK_TARGET_SUFFIX" -- "${make_args[@]}"
 	[[ -f "$PROJECT_ROOT/kernel/yukizygisk.ko" ]] ||
 		die "DDK build completed but kernel/yukizygisk.ko is missing"
 
@@ -350,19 +362,20 @@ build_kernel() {
 		return
 	fi
 
-	check_kernel_deps
+	need_cmd ddk
+	configure_ddk_targets
 	local target
 	if [[ "$ALL_KMIS" == true ]]; then
-		while IFS= read -r target; do
+		for target in "${SELECTED_KMIS[@]}"; do
 			rm -f "$(lkm_output_path "$target")"
-		done < <(kernel_targets)
+		done
 	fi
-	while IFS= read -r target; do
+	for target in "${SELECTED_KMIS[@]}"; do
 		build_one_kernel "$target"
 		if [[ "$ALL_KMIS" == true ]]; then
-			ddk clean --target "$target" >/dev/null 2>&1 || true
+			clean_kernel "$target"
 		fi
-	done < <(kernel_targets)
+	done
 }
 
 build_daemon() {
@@ -512,7 +525,7 @@ prepare_viola() {
 	ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK/source.properties" | tr -d '\r')"
 	local strip_mode=1
 	[[ "$STRIP_ANDROID" == true ]] || strip_mode=0
-	local config="api=${ANDROID_PLATFORM#android-};ndk=$ndk_revision;strip=$strip_mode;ddk=${DDK_RELEASE:-${YZ_DDK_RELEASE:-20260828}}"
+	local config="api=${ANDROID_PLATFORM#android-};ndk=$ndk_revision;strip=$strip_mode;ddk=$DDK_RELEASE"
 	local args=(prepare --out "$VIOLA_CONTEXT" --profile "$VIOLA_PROFILE"
 		--version-code "$VERSION_CODE" --build-config "$config")
 	[[ -z "${VIOLA_KEY:-}" ]] || args+=(--key "$VIOLA_KEY")
@@ -606,10 +619,10 @@ package_module() {
 	stamp_module_prop
 	mkdir -p "$PACKAGE_DIR/lkm"
 	local target source
-	while IFS= read -r target; do
+	for target in "${SELECTED_KMIS[@]}"; do
 		source="$(lkm_output_path "$target")"
 		cp "$source" "$PACKAGE_DIR/lkm/${target}_yukizygisk.ko"
-	done < <(kernel_targets)
+	done
 	mkdir -p "$PACKAGE_DIR/bin" "$PACKAGE_DIR/lib64" "$PACKAGE_DIR/lib"
 	cp "$OUT_DIR/viola" "$PACKAGE_DIR/bin/viola"
 	cp "$OUT_DIR/zygiskd64" "$PACKAGE_DIR/bin/zygiskd64"
@@ -659,9 +672,12 @@ package_module() {
 clean() {
 	rm -rf "$BUILD_DIR"
 	local target
-	while IFS= read -r target; do
-		ddk clean --target "$target" >/dev/null 2>&1 || true
-	done < <(kernel_targets)
+	if command -v ddk >/dev/null 2>&1; then
+		configure_ddk_targets
+		for target in "${SELECTED_KMIS[@]}"; do
+			clean_kernel "$target"
+		done
+	fi
 	info "Cleaned"
 }
 
@@ -701,8 +717,8 @@ package)
 	package_module
 	if [[ "$KEEP_BUILD" != true ]]; then
 		rm -rf "${BUILD_DIR:?}/$ABI" "${PACKAGE_DIR:?}"
-		if [[ "$ALL_KMIS" != true ]]; then
-			ddk clean --target "$KMI" >/dev/null 2>&1 || true
+		if [[ "$ALL_KMIS" != true && "$SKIP_KERNEL" != true ]]; then
+			clean_kernel "$KMI"
 		fi
 	fi
 	;;
