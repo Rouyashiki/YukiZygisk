@@ -114,6 +114,7 @@ void yz_lifecycle_on_exit(struct task_struct *task)
 		yz_lifecycle_children[i].state = YZ_LIFECYCLE_EXITED;
 	spin_unlock_irqrestore(&yz_lifecycle_lock, flags);
 	yz_fd_handoff_release(task);
+	yz_host_mount_release_task(task);
 }
 
 struct yz_lifecycle_tracepoint_lookup {
@@ -222,6 +223,7 @@ static void yz_lifecycle_on_free(void *data, struct task_struct *p)
 		pr_info("yukizygisk: lifecycle: [gone] app pid=%d uid=%u\n",
 			p->pid, uid);
 		yz_fd_handoff_release(p);
+		yz_host_mount_release_task(p);
 	}
 }
 

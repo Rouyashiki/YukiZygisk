@@ -63,6 +63,7 @@ int yz_runtime_query(struct yz_runtime_record *entries, u32 capacity,
 		     struct yz_runtime_query_cmd *query);
 int yz_runtime_report(const struct yz_runtime_report_cmd *report);
 bool yz_runtime_is_native(pid_t pid, u64 start_boottime);
+bool yz_runtime_is_zygote(pid_t pid, u64 start_boottime);
 u8 yz_runtime_task_abi(struct task_struct *task);
 u8 yz_runtime_report_abi(u32 pid, u32 generation);
 
