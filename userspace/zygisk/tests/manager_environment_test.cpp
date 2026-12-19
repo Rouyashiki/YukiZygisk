@@ -90,13 +90,13 @@ enum Option : int {
 };
 constexpr uint32_t PROCESS_ON_DENYLIST = 2;
 } // namespace zygisk
-namespace yukizygisk::plt_lifecycle {
+namespace yukiconnector::stealth {
 struct ExternalScope {
   explicit operator bool() const { return true; }
   int error() const { return 0; }
 };
 bool dispatch_allowed() { return true; }
-} // namespace yukizygisk::plt_lifecycle
+} // namespace yukiconnector::stealth
 namespace yzhost {
 bool uid_should_umount(uint32_t) { return true; }
 } // namespace yzhost
