@@ -32,10 +32,17 @@ class FixedPolicyTests(unittest.TestCase):
 #define VM_WRITE 2
 #define VM_SHARED 8
 #define U32_MAX UINT32_MAX
+#define GLOBAL_ROOT_UID 0U
+#define uid_eq(a, b) ((a) == (b))
 struct mapping { unsigned vm_flags; uint64_t vm_start; int vm_file; };
 static struct task { int mm, pid, tgid; } task = {1, 1, 1}, *current = &task;
 static unsigned checks;
-static bool target, allowed;
+static unsigned cur_uid, cur_euid;
+static bool is_zygote = true, target, allowed;
+static unsigned current_uid(void) { return cur_uid; }
+static unsigned current_euid(void) { return cur_euid; }
+static const void *current_cred(void) { return current; }
+static bool yz_host_is_zygote(const void *cred) { (void)cred; return is_zygote; }
 static bool yz_tango_leaf(int file, const char *name) { return file != 0; }
 static bool yz_tango_is_process(void) { return target; }
 static bool yz_tango_active(void) { ++checks; return allowed; }
@@ -51,6 +58,13 @@ int main(void) {
     assert(!check(0, &vma, PROT_READ));
     target = true;
     assert(!check(0, &vma, PROT_WRITE) && checks == 0);
+    cur_uid = 1000;
+    assert(!check(0, &vma, PROT_READ) && checks == 0);
+    cur_uid = 0; cur_euid = 1000;
+    assert(!check(0, &vma, PROT_READ) && checks == 0);
+    cur_euid = 0; is_zygote = false;
+    assert(!check(0, &vma, PROT_READ) && checks == 0);
+    is_zygote = true;
     assert(!check(0, &vma, PROT_READ) && checks == 1);
     allowed = true;
     assert(check(0, &vma, PROT_READ) == 1 && checks == 2);

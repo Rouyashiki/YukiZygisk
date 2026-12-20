@@ -10,6 +10,7 @@
 
 #include <linux/auxvec.h>
 #include <linux/anon_inodes.h>
+#include <linux/cred.h>
 #include <linux/file.h>
 #include <linux/pid.h>
 #include <linux/compat.h>
@@ -20,10 +21,12 @@
 #include <linux/module.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
+#include <linux/sched/mm.h>
 #include <linux/sched/task_stack.h>
 #include <linux/slab.h>
 #include <linux/task_work.h>
 #include <linux/uaccess.h>
+#include <linux/uidgid.h>
 #include <viola.h>
 
 #include "internal.h"
@@ -464,7 +467,9 @@ static void yz_inject_tw_func(struct callback_head *cb)
 			goto out;
 		}
 	} else {
-		if (!mm)
+		if (!mm || !uid_eq(current_uid(), GLOBAL_ROOT_UID) ||
+		    !uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
+		    !yz_host_is_zygote(current_cred()))
 			goto out;
 		if (!yz_runtime_parse_zygote_args(mm, socket_name,
 						  YZ_ZYGOTE_NAME_MAX))
@@ -829,10 +834,13 @@ static void yz_inject_tw_func(struct callback_head *cb)
 		}
 		{
 			u32 marker = 0x52414e21u;
+			u32 stub_size = (u32)PAGE_SIZE;
 			u64 at_entry_slot = (u64)at_entry_uaddr;
 
 			if (copy_to_user((void __user *)(stub + 0x800), &marker,
 					 sizeof(marker)) ||
+			    copy_to_user((void __user *)(stub + 0x804),
+					 &stub_size, sizeof(stub_size)) ||
 			    copy_to_user(
 				(void __user *)(stub +
 						YZ_STUB_AT_ENTRY_SLOT_OFF),

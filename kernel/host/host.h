@@ -49,6 +49,7 @@ const struct cred *yz_host_override_creds(void);
 void yz_host_revert_creds(const struct cred *old_cred);
 
 bool yz_host_is_zygote(const struct cred *cred);
+bool yz_host_is_zygote_next(const struct cred *cred);
 void yz_host_get_root_status(struct yz_host_root_status *status);
 bool yz_host_policy_uses_fallback(void);
 bool yz_host_policy_cache_ready(void);

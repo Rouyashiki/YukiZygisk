@@ -113,6 +113,7 @@ int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd)
 		yz_native_target_count = 0;
 		mutex_unlock(&yz_native_targets_lock);
 		mutex_unlock(&yz_native_mode_lock);
+		yz_early_native_disable();
 		return n ? -EPERM : 0;
 	}
 
@@ -134,6 +135,7 @@ int yz_config_set_native_targets(const struct yz_native_targets_cmd *cmd)
 	}
 	mutex_unlock(&yz_native_targets_lock);
 	mutex_unlock(&yz_native_mode_lock);
+	yz_early_native_disable();
 
 	pr_info("yukizygisk: config: native target count=%u\n",
 		yz_native_target_count);

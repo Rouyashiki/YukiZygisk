@@ -85,6 +85,8 @@ void yz_load_policy_restore_state(struct yz_file_load_policy *state);
 void yz_load_policy_publish_native(struct yz_file_load_policy *state);
 bool yz_safemode_is_active(void);
 bool yz_safemode_should_skip(const char *name);
+void yz_safemode_note_exit(const char *name, pid_t pid, u64 start_boottime,
+			   u8 pre_exit_state, u32 exit_status, u64 uptime_ns);
 void yz_safemode_fill_runtime_query(struct yz_runtime_query_cmd *query);
 bool yz_runtime_parse_zygote_args(struct mm_struct *mm, char *socket_name,
 				  size_t socket_name_len);

@@ -86,6 +86,11 @@ bool yz_host_is_zygote(const struct cred *cred)
 	return yz_host_policy_cred_has_type(cred, "zygote");
 }
 
+bool yz_host_is_zygote_next(const struct cred *cred)
+{
+	return yz_host_policy_cred_has_type(cred, "zygote_next");
+}
+
 void yz_host_get_root_status(struct yz_host_root_status *status)
 {
 	if (!status)

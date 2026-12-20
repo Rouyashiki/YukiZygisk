@@ -8,6 +8,7 @@
  * Author: Rouyashiki Developers
  */
 
+#include <linux/cred.h>
 #include <linux/elf.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
@@ -17,12 +18,15 @@
 #include <linux/pid_namespace.h>
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
+#include <linux/sched/mm.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/task_work.h>
 #include <linux/uaccess.h>
+#include <linux/uidgid.h>
 
 #include "core/auth.h"
+#include "host/host.h"
 #include "host/lsm.h"
 #include "host/runtime.h"
 #include "internal.h"
@@ -391,7 +395,10 @@ static void yz_tango_inject(struct callback_head *cb)
 
 	if (!yz_auth_injection_ticket_alive(&work->ticket) ||
 	    !yz_tango_active() || current->mm != work->mm ||
-	    current->flags & PF_EXITING)
+	    current->flags & PF_EXITING ||
+	    !uid_eq(current_uid(), GLOBAL_ROOT_UID) ||
+	    !uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
+	    !yz_host_is_zygote(current_cred()))
 		goto out;
 	mmap_read_lock(current->mm);
 	for (vma = find_vma(current->mm, 0); vma && vma->vm_start <= U32_MAX;
@@ -508,6 +515,9 @@ static int yz_tango_mprotect_impl(struct vm_area_struct *vma,
 	    current->pid != current->tgid || !(vma->vm_flags & VM_WRITE) ||
 	    vma->vm_flags & VM_SHARED || prot != PROT_READ ||
 	    vma->vm_start > U32_MAX ||
+	    !uid_eq(current_uid(), GLOBAL_ROOT_UID) ||
+	    !uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
+	    !yz_host_is_zygote(current_cred()) ||
 	    !yz_tango_leaf(vma->vm_file, "app_process32") ||
 	    !yz_tango_is_process() || !yz_tango_active())
 		return ret;

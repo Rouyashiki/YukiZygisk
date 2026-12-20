@@ -12,10 +12,13 @@
 #include <linux/compat.h>
 #include <linux/compiler.h>
 #include <linux/cred.h>
+#include <linux/dcache.h>
+#include <linux/fs.h>
 #include <linux/moduleparam.h>
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
 #include <linux/string.h>
+#include <linux/uidgid.h>
 #include <linux/version.h>
 
 #include "internal.h"
@@ -72,6 +75,40 @@ static bool yz_exec_is_app_process_path(const char *filename)
 	return !strncmp(base, app_process, sizeof(app_process) - 1);
 }
 
+static bool yz_exec_is_zygote_next_path(const char *filename)
+{
+	const char *base;
+
+	if (!filename)
+		return false;
+	base = strrchr(filename, '/');
+	base = base ? base + 1 : filename;
+	return !strncmp(base, "zygote_next", sizeof("zygote_next") - 1);
+}
+
+static bool yz_exec_is_zygote_next(yz_bprm_arg_t *bprm)
+{
+	const char *filename = bprm ? bprm->filename : NULL;
+
+	if (yz_exec_is_zygote_next_path(filename))
+		return true;
+	if (bprm && bprm->file && bprm->file->f_path.dentry) {
+		const struct dentry *dentry = bprm->file->f_path.dentry;
+		const char *dname;
+		bool matched;
+
+		rcu_read_lock();
+		dname = READ_ONCE(dentry->d_name.name);
+		matched = dname &&
+			  !strncmp(dname, "zygote_next",
+				   sizeof("zygote_next") - 1);
+		rcu_read_unlock();
+		if (matched)
+			return true;
+	}
+	return yz_host_is_zygote_next(current_cred());
+}
+
 static bool yz_exec_is_init_child(void)
 {
 	struct task_struct *parent;
@@ -94,12 +131,19 @@ static void __nocfi yz_exec_bprm_committed_creds_impl(yz_bprm_arg_t *bprm)
 	bool by_path;
 	bool by_native;
 	bool live_native;
+	bool is_init_child;
+	bool is_zygote_next;
+	bool is_root;
 	bool compat = false;
 
 	((bprm_committed_creds_fn)yz_exec_hook.original)(bprm);
 
-	by_sid = yz_host_is_zygote(current_cred());
-	if (by_sid && yz_exec_is_init_child())
+	is_init_child = yz_exec_is_init_child();
+	is_zygote_next = yz_exec_is_zygote_next(bprm);
+	is_root = uid_eq(current_uid(), GLOBAL_ROOT_UID) &&
+		  uid_eq(current_euid(), GLOBAL_ROOT_UID);
+	by_sid = !is_zygote_next && yz_host_is_zygote(current_cred());
+	if (by_sid && is_root && is_init_child)
 		yz_auth_runtime_started();
 	if (!yz_auth_catalog_ready())
 		return;
@@ -107,14 +151,16 @@ static void __nocfi yz_exec_bprm_committed_creds_impl(yz_bprm_arg_t *bprm)
 	compat = is_compat_task();
 #endif
 
-	by_path = yz_exec_is_app_process_path(filename);
+	by_path = by_sid && is_root && is_init_child &&
+		  yz_exec_is_app_process_path(filename);
 	by_native = false;
-	if (!yz_config_native_modules_disabled()) {
+	if (!yz_config_native_modules_disabled() && !is_zygote_next &&
+	    is_init_child) {
 		live_native = !by_path &&
 			      yz_config_match_native_target(
 				  filename, native_label, sizeof(native_label),
 				  &native_target_type);
-		by_native = live_native && yz_exec_is_init_child();
+		by_native = live_native;
 		if (!by_path && !by_native &&
 		    yz_early_native_match(filename, native_label,
 					  sizeof(native_label),
