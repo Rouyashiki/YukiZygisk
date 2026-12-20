@@ -21,11 +21,10 @@ if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" AND
         "YukiZygisk supports Android arm64-v8a and armeabi-v7a only")
 endif()
 
-set(YUKIZYGISK_RUNTIME_LOG_SOURCES)
 set(YUKIZYGISK_ENTRY_SOURCES src/jni_entry.S)
 if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
     set(YUKIZYGISK_ABI_SUFFIX 64)
-    list(APPEND YUKIZYGISK_RUNTIME_LOG_SOURCES src/runtime_log.cpp)
+    add_compile_options(-mbranch-protection=standard)
 else()
     set(YUKIZYGISK_ABI_SUFFIX 32)
 endif()
@@ -67,7 +66,7 @@ add_library(zygisk SHARED
     src/connector_runtime.cpp
     src/process_maps.cpp
     src/hook.cpp
-    ${YUKIZYGISK_RUNTIME_LOG_SOURCES}
+    src/runtime_log.cpp
     src/linker_runtime.cpp
     ${YUKIZYGISK_ENTRY_SOURCES}
 )
@@ -92,11 +91,9 @@ target_compile_options(zygisk PRIVATE
     # Core containers are released explicitly before retirement. The SDK's
     # ELF finalizer and Bionic's DSO-scoped callbacks run before self-unmapping.
     -fno-c++-static-destructors)
-if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
-    target_compile_definitions(zygisk PRIVATE
-        YUKIZYGISK_RUNTIME_LOG=1
-        YUKIZYGISK_LOG_SOURCE=1)
-endif()
+target_compile_definitions(zygisk PRIVATE
+    YUKIZYGISK_RUNTIME_LOG=1
+    YUKIZYGISK_LOG_SOURCE=1)
 target_link_libraries(zygisk PRIVATE dl YukiConnector::yukiconnector YukiConnector::linker_anonymous_core)
 add_dependencies(zygisk yukilinker_bootstrap)
 target_link_options(zygisk PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/zygisk.map" -Wl,--gc-sections -Wl,--strip-all
@@ -116,6 +113,7 @@ add_library(yukizncore SHARED
     src/yukizncore.cpp
     src/connector_runtime.cpp
     src/process_maps.cpp
+    src/runtime_log.cpp
     src/linker_runtime.cpp
 )
 set_target_properties(yukizncore PROPERTIES
@@ -135,6 +133,9 @@ target_compile_options(yukizncore PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
     $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
     $<$<COMPILE_LANGUAGE:CXX>:-fno-c++-static-destructors>)
+target_compile_definitions(yukizncore PRIVATE
+    YUKIZYGISK_RUNTIME_LOG=1
+    YUKIZYGISK_LOG_SOURCE=2)
 target_link_libraries(yukizncore PRIVATE dl YukiConnector::yukiconnector YukiConnector::linker_anonymous_core)
 add_dependencies(yukizncore yukilinker_bootstrap)
 target_link_options(yukizncore PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/yukizncore.map" -Wl,--gc-sections -Wl,--strip-all

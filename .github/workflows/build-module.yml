@@ -202,6 +202,10 @@ jobs:
           python3 tests/module-integrity.py
           python3 tests/module-late-load.py
           python3 userspace/zygisk/tests/run_manager_environment_tests.py
+          python3 userspace/zygisk/tests/run_caller_anchor_tests.py --build-dir /tmp/yz_ca
+          python3 userspace/zygisk/tests/run_soinfo_layout_tests.py --build-dir /tmp/yz_sl
+          sudo python3 userspace/zygisk/tests/run_mount_ns_tests.py
+          sudo python3 userspace/zygisk/tests/run_host_tests.py
 
       - name: Build daemon, control client, and runtime payloads
         run: |

@@ -470,6 +470,14 @@ static int yz_ioctl_unmap_pid(void __user *arg)
 		return -EFAULT;
 	if (cmd.n_segs == 0 || cmd.n_segs > YZ_MAX_UNMAP_SEGS)
 		return -EINVAL;
+	for (i = 0; i < cmd.n_segs; i++) {
+		unsigned long a = (unsigned long)cmd.addr[i];
+		unsigned long s = (unsigned long)cmd.size[i];
+
+		if (a == 0 || s == 0 || a >= TASK_SIZE || s > TASK_SIZE ||
+		    a > TASK_SIZE - s)
+			return -EINVAL;
+	}
 
 	rcu_read_lock();
 	task = get_pid_task(find_vpid(cmd.pid), PIDTYPE_PID);

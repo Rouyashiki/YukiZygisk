@@ -166,6 +166,34 @@ static YZ_INDIRECT_CALL int yz_try_umount(const char *mnt, int flags)
 	return ret;
 }
 
+static bool yz_matches_path_prefix(const char *value, const char *prefix)
+{
+	size_t len;
+
+	if (!value || !prefix)
+		return false;
+	len = strlen(prefix);
+	return !strncmp(value, prefix, len) &&
+	       (value[len] == '\0' || value[len] == '/');
+}
+
+static bool yz_super_has_adb_path(const char *super)
+{
+	const char *p = super;
+
+	if (!p)
+		return false;
+	while (*p) {
+		if ((*p == '/' && (p == super || p[-1] == ',' || p[-1] == '=' ||
+				   p[-1] == ':')) &&
+		    (yz_matches_path_prefix(p, "/adb") ||
+		     yz_matches_path_prefix(p, "/data/adb")))
+			return true;
+		p++;
+	}
+	return false;
+}
+
 static bool yz_mount_is_module(const char *root, const char *target,
 			       const char *source, const char *super,
 			       const char *ksu_loop_source)
@@ -174,18 +202,21 @@ static bool yz_mount_is_module(const char *root, const char *target,
 	 * mount-source tags plus the wider ZN/YZ-style roots that point back
 	 * into /data/adb, then detach them here without depending on KSU's
 	 * kernel_umount feature switch. */
-	if (root && !strncmp(root, "/adb/modules", 12))
+	if (yz_matches_path_prefix(root, "/adb") ||
+	    yz_matches_path_prefix(root, "/data/adb"))
 		return true;
-	if (target && !strncmp(target, "/data/adb/", 10))
+	if (yz_matches_path_prefix(target, "/adb") ||
+	    yz_matches_path_prefix(target, "/data/adb"))
 		return true;
 	if (source && (!strcmp(source, "KSU") || !strcmp(source, "magisk") ||
-		       !strcmp(source, "APatch") || !strcmp(source, "kpatch")))
+		       !strcmp(source, "APatch") || !strcmp(source, "kpatch") ||
+		       yz_matches_path_prefix(source, "/adb") ||
+		       yz_matches_path_prefix(source, "/data/adb")))
 		return true;
 	if (ksu_loop_source && ksu_loop_source[0] && source &&
 	    !strcmp(source, ksu_loop_source))
 		return true;
-	if (super && (strstr(super, "/adb/modules") ||
-		      strstr(super, "/data/adb/")))
+	if (yz_super_has_adb_path(super))
 		return true;
 	return false;
 }
@@ -561,22 +592,52 @@ static int yz_clean_mnt_ns_select_slot_locked(u8 abi, u32 generation)
 	return oldest_same_abi >= 0 ? oldest_same_abi : oldest_any;
 }
 
-static u32 yz_clean_mnt_ns_latest_gen_locked(u8 abi)
+static u32
+yz_clean_mnt_ns_export_gens_locked(u8 abi, u32 out_gens[YZ_ZYGOTE_VARIANT_MAX])
 {
-	u32 best_gen = 0;
-	u64 best_seq = 0;
+	u64 seqs[YZ_ZYGOTE_VARIANT_MAX] = {};
+	u32 count = 0;
 	int i;
+	u32 j;
 
+	memset(out_gens, 0, YZ_ZYGOTE_VARIANT_MAX * sizeof(out_gens[0]));
 	for (i = 0; i < YZ_CLEAN_MNT_NS_SLOT_MAX; i++) {
+		u32 gen;
+		u64 seq;
+
 		if (!yz_clean_mnt_ns_slots[i].file ||
 		    yz_clean_mnt_ns_slots[i].abi != abi)
 			continue;
-		if (!best_gen || yz_clean_mnt_ns_slots[i].seq > best_seq) {
-			best_gen = yz_clean_mnt_ns_slots[i].generation;
-			best_seq = yz_clean_mnt_ns_slots[i].seq;
+		gen = yz_clean_mnt_ns_slots[i].generation;
+		seq = yz_clean_mnt_ns_slots[i].seq;
+		if (count < YZ_ZYGOTE_VARIANT_MAX) {
+			j = count++;
+		} else {
+			u32 oldest = 0;
+
+			for (j = 1; j < YZ_ZYGOTE_VARIANT_MAX; j++) {
+				if (seqs[j] < seqs[oldest])
+					oldest = j;
+			}
+			if (seq <= seqs[oldest])
+				continue;
+			j = oldest;
+		}
+		out_gens[j] = gen;
+		seqs[j] = seq;
+	}
+	/* Keep newest generations first for deterministic fast-path probes. */
+	for (j = 0; j < count; j++) {
+		u32 k;
+
+		for (k = j + 1; k < count; k++) {
+			if (seqs[k] > seqs[j]) {
+				swap(seqs[j], seqs[k]);
+				swap(out_gens[j], out_gens[k]);
+			}
 		}
 	}
-	return best_gen;
+	return count;
 }
 
 static bool yz_is_nsfs_file(struct file *file)
@@ -594,8 +655,9 @@ static bool yz_is_nsfs_file(struct file *file)
 int yz_host_set_clean_mnt_ns(u8 abi, u32 generation, struct file *file)
 {
 	struct file *old_files[YZ_CLEAN_MNT_NS_SLOT_MAX] = {};
+	u32 active_gens[YZ_ZYGOTE_VARIANT_MAX] = {};
 	unsigned long flags;
-	u32 latest_gen;
+	u32 gen_count;
 	int old_count = 0;
 	int slot_idx;
 	int i;
@@ -632,12 +694,12 @@ int yz_host_set_clean_mnt_ns(u8 abi, u32 generation, struct file *file)
 			       sizeof(yz_clean_mnt_ns_slots[i]));
 		}
 	}
-	latest_gen = yz_clean_mnt_ns_latest_gen_locked(abi);
+	gen_count = yz_clean_mnt_ns_export_gens_locked(abi, active_gens);
+	yz_endpoint_set_clean_mnt_ns_gens(abi, active_gens, gen_count);
 	spin_unlock_irqrestore(&yz_clean_mnt_ns_lock, flags);
 
 	for (i = 0; i < old_count; i++)
 		fput(old_files[i]);
-	yz_endpoint_set_clean_mnt_ns_gen(abi, latest_gen);
 
 	if (file)
 		pr_info("yukizygisk: clean mnt_ns cached abi=%u gen=%u\n", abi,
@@ -1216,9 +1278,14 @@ static int yz_remap_clean_text_vma_current(u8 abi, unsigned long ucmd)
 	if (ret)
 		return ret;
 	if (cmd.reserved != 0 || !cmd.len || cmd.len > YZ_PATCH_TEXT_MAX ||
-	    cmd.page_size != PAGE_SIZE) {
+	    cmd.page_size < SZ_4K || cmd.page_size > SZ_64K ||
+	    (cmd.page_size & (cmd.page_size - 1)) != 0) {
 		mmap_read_unlock(mm);
 		return -EINVAL;
+	}
+	if (cmd.page_size != PAGE_SIZE) {
+		mmap_read_unlock(mm);
+		return -EXDEV;
 	}
 	if (!cmd.addr || cmd.addr >= TASK_SIZE ||
 	    cmd.addr > TASK_SIZE - cmd.len) {
@@ -1437,10 +1504,15 @@ static int yz_verify_text_page_current(u8 abi, unsigned long ucmd)
 		mmap_read_unlock(mm);
 		return -EBUSY;
 	}
-	if (!cmd.len || cmd.len > YZ_PATCH_TEXT_MAX ||
-	    cmd.page_size != PAGE_SIZE) {
+	if (!cmd.len || cmd.len > YZ_PATCH_TEXT_MAX || cmd.page_size < SZ_4K ||
+	    cmd.page_size > SZ_64K ||
+	    (cmd.page_size & (cmd.page_size - 1)) != 0) {
 		mmap_read_unlock(mm);
 		return -EINVAL;
+	}
+	if (cmd.page_size != PAGE_SIZE) {
+		mmap_read_unlock(mm);
+		return -EXDEV;
 	}
 	if (!cmd.addr || cmd.addr >= TASK_SIZE ||
 	    cmd.addr > TASK_SIZE - cmd.len) {
@@ -1953,12 +2025,12 @@ void yz_host_mount_exit(void)
 		       sizeof(yz_clean_mnt_ns_slots[i]));
 	}
 	yz_clean_mnt_ns_seq = 0;
+	yz_endpoint_set_clean_mnt_ns_gens(0, NULL, 0);
 	spin_unlock_irqrestore(&yz_clean_mnt_ns_lock, flags);
 
 	for (i = 0; i < YZ_CLEAN_MNT_NS_SLOT_MAX; i++) {
 		if (files[i])
 			fput(files[i]);
 	}
-	yz_endpoint_set_clean_mnt_ns_gen(0, 0);
 	yz_ioac_clear_all();
 }

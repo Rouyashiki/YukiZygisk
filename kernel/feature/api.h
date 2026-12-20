@@ -79,7 +79,8 @@ int yz_endpoint_register(void __user *arg);
 int yz_endpoint_unregister(void __user *arg);
 int yz_endpoint_publish_snapshot(void __user *arg);
 void yz_endpoint_refresh_policy(void);
-void yz_endpoint_set_clean_mnt_ns_gen(u32 abi, u32 generation);
+void yz_endpoint_set_clean_mnt_ns_gens(u32 abi, const u32 *generations,
+				       u32 count);
 void yz_endpoint_set_prctl_auth(u32 option, u64 cookie);
 bool yz_endpoint_verify_vma_locked(struct mm_struct *mm, u32 abi,
 				   u64 endpoint_addr);

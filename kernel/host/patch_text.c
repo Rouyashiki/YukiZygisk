@@ -211,6 +211,10 @@ int yz_patch_text(void *dst, void *src, size_t len, int flags)
 	};
 	int ret;
 
+	if (!dst || !src || !len || len > PAGE_SIZE ||
+	    ((unsigned long)dst & ~PAGE_MASK) > PAGE_SIZE - len)
+		return -EINVAL;
+
 	ret = yz_patch_resolve_symbols();
 	if (ret) {
 		pr_err("yukizygisk: patch_text infrastructure unavailable\n");

@@ -23,9 +23,10 @@ def extract_function(source: str, signature_prefix: str) -> str:
 
 
 class PrctlHardeningTests(unittest.TestCase):
-    def test_option_rng_bitwise_gate_and_endpoint_vma_admission(self) -> None:
+    def _run_option_rng_and_vma_case(self, page_size: int, page_shift: int) -> None:
         mount = (ROOT / "kernel/host/mount.c").read_text()
         endpoint = (ROOT / "kernel/feature/endpoint.c").read_text()
+        control = (ROOT / "kernel/core/control.c").read_text()
 
         auth_start = mount.index("struct yz_mount_prctl_auth {")
         auth_close = mount.index("\n}", auth_start)
@@ -49,6 +50,11 @@ class PrctlHardeningTests(unittest.TestCase):
         hook_fn = extract_function(mount, "static int yz_host_task_prctl_hook_impl(")
         mount_init_fn = extract_function(mount, "int yz_host_mount_init(")
         mount_exit_fn = extract_function(mount, "void yz_host_mount_exit(")
+        patch_v2_fn = extract_function(control, "static int yz_ioctl_patch_text_v2(")
+        patch_v2_check_start = patch_v2_fn.index("if (!cmd.len ||")
+        patch_v2_check_end = patch_v2_fn.index("return -EINVAL;", patch_v2_check_start) + len("return -EINVAL;")
+        patch_v2_check = patch_v2_fn[patch_v2_check_start:patch_v2_check_end]
+        patch_v2_check_expr = patch_v2_check[len("if ("):patch_v2_check.index(")\n")].replace("\n", " ")
 
         fixture = f"""
 #include <assert.h>
@@ -79,6 +85,7 @@ typedef struct {{ unsigned int locked; }} spinlock_t;
 #define YZ_PRCTL_SUBOP_QUERY_UID_FLAGS 2U
 #define YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE 3U
 #define YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA 4U
+#define YZ_PRCTL_SUBOP_IOAC_GUARD 5U
 #define YZ_PRCTL_UID_FLAGS_TAG 0x100U
 #define YZ_UID_POLICY_F_SHOULD_UMOUNT (1U << 1)
 #define YZ_UID_POLICY_F_IS_MANAGER (1U << 2)
@@ -91,10 +98,12 @@ typedef struct {{ unsigned int locked; }} spinlock_t;
 #define YZ_REMAP_MADV_DONTFORK (1U << 5)
 #define YZ_REMAP_MADV_WIPEONFORK (1U << 6)
 #define YZ_CLEAN_MNT_NS_SLOT_MAX 8
+#define YZ_ZYGOTE_VARIANT_MAX 4
 
-#define PAGE_SHIFT 12
-#define PAGE_SIZE 4096UL
+#define PAGE_SHIFT {page_shift}
+#define PAGE_SIZE {page_size}UL
 #define SZ_4K 4096UL
+#define SZ_64K 65536UL
 #define CONFIG_64BIT 1
 #define YZ_HAS_VMA_PAD_FLAGS 1
 #define PAGE_MASK (~(PAGE_SIZE - 1UL))
@@ -195,7 +204,8 @@ static void yz_endpoint_set_prctl_auth(u32 opt, u64 cookie) {{
     published_cookie = cookie;
 }}
 
-struct inode {{ u32 i_mode; }};
+struct inode {{ u32 i_mode; loff_t i_size; }};
+static loff_t i_size_read(const struct inode *inode) {{ return inode->i_size; }}
 struct file {{ struct inode *inode; }};
 struct vm_area_struct {{
     unsigned long vm_start;
@@ -256,8 +266,8 @@ struct yz_clean_mnt_ns_slot {{
 }};
 static struct yz_clean_mnt_ns_slot yz_clean_mnt_ns_slots[YZ_CLEAN_MNT_NS_SLOT_MAX];
 static u64 yz_clean_mnt_ns_seq;
-static void yz_endpoint_set_clean_mnt_ns_gen(u32 abi, u32 gen) {{
-    (void)abi; (void)gen;
+static void yz_endpoint_set_clean_mnt_ns_gens(u32 abi, const u32 *gens, u32 count) {{
+    (void)abi; (void)gens; (void)count;
 }}
 
 static bool g_unhook_fail;
@@ -391,6 +401,12 @@ static bool yz_host_uid_is_manager(uid_t uid, bool *out) {{
     *out = false;
     return true;
 }}
+static void yz_ioac_clear_all(void) {{}}
+static int yz_ioac_guard_current(u8 abi, unsigned long ucmd) {{
+    (void)abi;
+    (void)ucmd;
+    return -ENOSYS;
+}}
 
 {rand_fn}
 
@@ -499,9 +515,9 @@ int main(void) {{
               YZ_UID_POLICY_F_MANAGER_KNOWN));
 
     /* 4. Endpoint VMA proof-of-possession for non-root text verification. */
-    struct inode ep_inode = {{ .i_mode = S_IFREG | 0400 }};
-    struct inode other_inode = {{ .i_mode = S_IFREG | 0400 }};
-    struct inode text_inode = {{ .i_mode = S_IFREG | 0755 }};
+    struct inode ep_inode = {{ .i_mode = S_IFREG | 0400, .i_size = PAGE_SIZE }};
+    struct inode other_inode = {{ .i_mode = S_IFREG | 0400, .i_size = PAGE_SIZE }};
+    struct inode text_inode = {{ .i_mode = S_IFREG | 0755, .i_size = 4 * PAGE_SIZE }};
     struct file slot_file = {{ .inode = &ep_inode }};
     struct file mapped_ep_file = {{ .inode = &ep_inode }}; /* distinct struct file */
     struct file other_file = {{ .inode = &other_inode }};
@@ -512,14 +528,14 @@ int main(void) {{
         VM_READ | VM_MAYREAD | VM_MAYEXEC | VM_MAYSHARE;
     struct vm_area_struct ep_vma = {{
         .vm_start = 0x20000UL,
-        .vm_end = 0x21000UL,
+        .vm_end = 0x20000UL + PAGE_SIZE,
         .vm_flags = valid_ep_flags,
         .vm_pgoff = 0,
         .vm_file = &mapped_ep_file,
     }};
     struct vm_area_struct text_vma = {{
         .vm_start = 0x40000UL,
-        .vm_end = 0x42000UL,
+        .vm_end = 0x40000UL + 2UL * PAGE_SIZE,
         .vm_flags = VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC,
         .vm_pgoff = 0,
         .vm_file = &text_file,
@@ -643,7 +659,7 @@ int main(void) {{
         (unsigned long)(uintptr_t)&cmd) == -EINVAL);
     cmd.addr = 0x40100ULL;
     remap_cmd.addr = 0x40100ULL;
-    text_vma.vm_end = 0x42000UL;
+    text_vma.vm_end = text_vma.vm_start + 2UL * PAGE_SIZE;
     text_vma.vm_flags = VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
     text_vma.anon_vma = (void *)0x1UL;
 
@@ -678,7 +694,77 @@ int main(void) {{
     assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
         (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
         (unsigned long)(uintptr_t)&cmd) == -ENOSYS);
+    /* P3S 4K task mapping a 16K kernel endpoint shmem at a 4K-aligned address. */
+    ep_inode.i_size = 16384;
+    ep_vma.vm_start = 0x21000UL;
+    ep_vma.vm_end = ep_vma.vm_start + 16384UL;
+    cmd.endpoint_addr = ep_vma.vm_start;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&cmd) == 0);
+    /* 4K prefix VMA on a 16K endpoint shmem is also accepted. */
+    ep_vma.vm_end = ep_vma.vm_start + SZ_4K;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&cmd) == 0);
+    ep_vma.vm_end = ep_vma.vm_start + 16384UL;
+    if (PAGE_SIZE > SZ_4K) {{
+        /* 4K P3S task on 16K kernel must receive -EXDEV from both REMAP and VERIFY. */
+        cmd.page_size = SZ_4K;
+        remap_cmd.page_size = SZ_4K;
+        remap_cmd.endpoint_addr = ep_vma.vm_start;
+        assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+            (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+            (unsigned long)(uintptr_t)&cmd) == -EXDEV);
+        assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+            (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
+            (unsigned long)(uintptr_t)&remap_cmd) == -EXDEV);
+        cmd.page_size = PAGE_SIZE;
+        remap_cmd.page_size = PAGE_SIZE;
+        remap_cmd.endpoint_addr = 0x20000UL;
+    }} else {{
+        /* 16K task on 4K kernel must receive -EXDEV from both REMAP and VERIFY. */
+        cmd.page_size = 16384U;
+        remap_cmd.page_size = 16384U;
+        remap_cmd.endpoint_addr = ep_vma.vm_start;
+        assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+            (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+            (unsigned long)(uintptr_t)&cmd) == -EXDEV);
+        assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+            (YZ_PRCTL_SUBOP_REMAP_CLEAN_TEXT_VMA << 16) | YZ_RUNTIME_ABI_64,
+            (unsigned long)(uintptr_t)&remap_cmd) == -EXDEV);
+        cmd.page_size = PAGE_SIZE;
+        remap_cmd.page_size = PAGE_SIZE;
+        remap_cmd.endpoint_addr = 0x20000UL;
+    }}
+    /* Verify actual PATCH_TEXT_V2 page-boundary predicate uses kernel PAGE_SIZE, not SZ_4K. */
+    {{
+        struct {{ u64 addr; u32 len; }} pcmd;
+        pcmd.addr = 0x40000ULL + PAGE_SIZE - 8ULL;
+        pcmd.len = 16;
+        int boundary_ret = 0;
+        do {{
+            struct {{ u64 addr; u32 len; }} cmd = {{ pcmd.addr, pcmd.len }};
+            (void)cmd;
+            boundary_ret = (({patch_v2_check_expr}) ? -EINVAL : 0);
+        }} while (0);
+        assert(boundary_ret == -EINVAL);
+        if (PAGE_SIZE == 16384UL) {{
+            struct {{ u64 addr; u32 len; }} cmd = {{ 0x40000ULL + 0x0ff8ULL, 16 }};
+            (void)cmd;
+            assert((({patch_v2_check_expr}) ? -EINVAL : 0) == 0);
+        }}
+    }}
+    /* Invalid non-power-of-two cmd.page_size returns -EINVAL. */
+    cmd.page_size = 6144;
+    assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
+        (YZ_PRCTL_SUBOP_VERIFY_TEXT_PAGE << 16) | YZ_RUNTIME_ABI_64,
+        (unsigned long)(uintptr_t)&cmd) == -EINVAL);
+    cmd.page_size = PAGE_SIZE;
+    ep_inode.i_size = PAGE_SIZE;
+    ep_vma.vm_start = 0x20000UL;
     ep_vma.vm_end = ep_vma.vm_start + PAGE_SIZE;
+    cmd.endpoint_addr = ep_vma.vm_start;
 
     ep_vma.vm_pgoff = 1;
     assert(yz_host_task_prctl_hook_impl((int)opt, lo, hi,
@@ -765,6 +851,10 @@ int main(void) {{
                 check=True,
             )
             subprocess.run([str(exe)], check=True)
+
+    def test_option_rng_bitwise_gate_and_endpoint_vma_admission(self) -> None:
+        self._run_option_rng_and_vma_case(4096, 12)
+        self._run_option_rng_and_vma_case(16384, 14)
 
     def test_fail_closed_deactivates_mount_before_lsm_even_when_policy_busy(self) -> None:
         module_src = (ROOT / "kernel/core/module.c").read_text()
@@ -883,6 +973,240 @@ int main(void) {{
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "module_deactivate_test.c"
             exe = Path(tmp) / "module_deactivate_test"
+            src.write_text(fixture)
+            subprocess.run(
+                ["gcc", "-Wall", "-Wextra", "-Werror", "-O2", str(src), "-o", str(exe)],
+                check=True,
+            )
+            subprocess.run([str(exe)], check=True)
+
+    def test_safemode_healthy_ondemand_zygote_restart_and_crash_threshold(self) -> None:
+        safemode_src = (ROOT / "kernel/feature/safemode.c").read_text()
+        guard_start = safemode_src.index("struct yz_zygote_guard {")
+        guard_end = safemode_src.index(";", safemode_src.index("\n}", guard_start)) + 1
+        guard_struct = safemode_src[guard_start:guard_end]
+        primary_fn = extract_function(safemode_src, "static bool yz_is_primary_zygote_name(")
+        slot_fn = extract_function(safemode_src, "static int yz_zygote_guard_slot_locked(")
+        evict_fn = extract_function(safemode_src, "static int yz_zygote_guard_evict_slot_locked(")
+        skip_fn = extract_function(safemode_src, "bool yz_safemode_should_skip(")
+        note_fn = extract_function(safemode_src, "void yz_safemode_note_exit(")
+
+        fixture = f"""
+#include <assert.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+
+typedef uint8_t u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef struct {{ unsigned int locked; }} spinlock_t;
+
+#define YZ_ZYGOTE_NAME_MAX 64
+#define YZ_ZYGOTE_CRASH_THRESHOLD 3
+#define YZ_ZYGOTE_GUARD_MAX 8
+#define NSEC_PER_SEC 1000000000ULL
+#define YZ_ZYGOTE_ONDEMAND_SIGKILL_UPTIME_NS (5ULL * NSEC_PER_SEC)
+#define YZ_ZYGOTE_ONDEMAND_SIGTERM_UPTIME_NS (2ULL * NSEC_PER_SEC)
+#define YZ_ZYGOTE_PRIMARY_HEALTHY_UPTIME_NS (120ULL * NSEC_PER_SEC)
+#define YZ_ZYGOTE_IDLE_RESET_NS (60ULL * NSEC_PER_SEC)
+#define YZ_ZYGOTE_CRASH_WINDOW_NS (180ULL * NSEC_PER_SEC)
+#define YZ_RUNTIME_STATE_REDIRECTED 2
+#define YZ_RUNTIME_STATE_INJECTED 3
+#define READ_ONCE(x) (x)
+#define WRITE_ONCE(x, v) ((x) = (v))
+#define pr_warn(...) ((void)0)
+#define pr_info(...) ((void)0)
+#define spin_lock_irqsave(lock, flags) ((void)(lock), (void)((flags) = 0))
+#define spin_unlock_irqrestore(lock, flags) ((void)(lock), (void)(flags))
+
+static u64 g_now_ns = 1000ULL * NSEC_PER_SEC;
+static u64 ktime_get_boottime_ns(void) {{ return g_now_ns; }}
+
+{guard_struct}
+static spinlock_t yz_safemode_lock;
+static struct yz_zygote_guard yz_zygote_guards[YZ_ZYGOTE_GUARD_MAX];
+static bool yz_safemode_active;
+static u32 yz_safemode_zygote_crashes;
+static char yz_safemode_zygote[YZ_ZYGOTE_NAME_MAX];
+
+struct task_mock {{ pid_t tgid; u64 start_boottime; struct task_mock *group_leader; }};
+static struct task_mock g_cur = {{ .tgid = 100, .start_boottime = 1, .group_leader = &g_cur }};
+#define current (&g_cur)
+#define U64_MAX (~0ULL)
+static unsigned g_safemode_events;
+static void yz_events_emit_safemode(u32 pid, u32 crashes) {{
+    (void)pid; (void)crashes;
+    ++g_safemode_events;
+}}
+static void yz_copy_name(char *dst, size_t len, const char *src) {{
+    snprintf(dst, len, "%s", src);
+}}
+
+{primary_fn}
+
+{slot_fn}
+
+{evict_fn}
+
+{skip_fn}
+
+{note_fn}
+
+static void reset_state(void) {{
+    memset(yz_zygote_guards, 0, sizeof(yz_zygote_guards));
+    yz_safemode_active = false;
+    yz_safemode_zygote_crashes = 0;
+    memset(yz_safemode_zygote, 0, sizeof(yz_safemode_zygote));
+    g_safemode_events = 0;
+    g_now_ns = 1000ULL * NSEC_PER_SEC;
+}}
+
+int main(void) {{
+    reset_state();
+    for (int cycle = 0; cycle < 12; ++cycle) {{
+        g_cur.tgid = 1000 + cycle;
+        g_cur.start_boottime = g_now_ns;
+        assert(!yz_safemode_should_skip("zygote_4k"));
+        assert(!yz_safemode_active && g_safemode_events == 0);
+        u32 status = (cycle % 3 == 0) ? 0U
+                   : (cycle % 3 == 1) ? (u32)SIGTERM
+                                      : (u32)SIGKILL;
+        u64 uptime = (cycle % 3 == 2) ? (6ULL * NSEC_PER_SEC) : (3ULL * NSEC_PER_SEC);
+        g_now_ns += uptime;
+        yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                              YZ_RUNTIME_STATE_INJECTED, status, uptime);
+    }}
+
+    /* Short-lived (<5s) zygote_4k SIGKILLs spaced > 60s idle apart never trip global SafeMode. */
+    reset_state();
+    g_cur.tgid = 1500;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote64"));
+    for (int i = 0; i < 6; ++i) {{
+        g_cur.tgid = 1600 + i;
+        g_cur.start_boottime = g_now_ns;
+        assert(!yz_safemode_should_skip("zygote_4k"));
+        g_now_ns += 3ULL * NSEC_PER_SEC;
+        yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                              YZ_RUNTIME_STATE_INJECTED, (u32)SIGKILL,
+                              3ULL * NSEC_PER_SEC);
+        g_now_ns += 75ULL * NSEC_PER_SEC;
+    }}
+    assert(!yz_safemode_active && !yz_safemode_should_skip("zygote64"));
+
+    /* Isolated crashes spaced > 180s apart decay instead of reaching threshold. */
+    reset_state();
+    for (int i = 0; i < 5; ++i) {{
+        g_cur.tgid = 1700 + i;
+        g_cur.start_boottime = g_now_ns;
+        assert(!yz_safemode_should_skip("zygote_4k"));
+        yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                              YZ_RUNTIME_STATE_INJECTED, (u32)SIGSEGV,
+                              5ULL * NSEC_PER_SEC);
+        g_now_ns += 190ULL * NSEC_PER_SEC;
+    }}
+    assert(!yz_safemode_active);
+
+    /* Rapid crash loop within the 180s window triggers SafeMode at threshold 3. */
+    reset_state();
+    g_cur.tgid = 2000;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote_4k"));
+    yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_REDIRECTED, 0,
+                          30ULL * NSEC_PER_SEC);
+    g_now_ns += 2ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 2001;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote_4k"));
+    yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_INJECTED, (u32)SIGSEGV,
+                          30ULL * NSEC_PER_SEC);
+    g_now_ns += 2ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 2002;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote_4k"));
+    yz_safemode_note_exit("zygote_4k", g_cur.tgid, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_INJECTED, (u32)SIGKILL,
+                          3ULL * NSEC_PER_SEC);
+    g_now_ns += 2ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 2003;
+    g_cur.start_boottime = g_now_ns;
+    assert(yz_safemode_should_skip("zygote_4k"));
+    assert(yz_safemode_active && g_safemode_events == 1);
+    assert(yz_safemode_zygote_crashes == 3 && strcmp(yz_safemode_zygote, "zygote_4k") == 0);
+
+    /* Primary zygote64 bootloop with SIGTERM (<120s) and Watchdog SIGKILL (16s-60s) trips at 3, even >60s idle. */
+    reset_state();
+    g_cur.tgid = 3000;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote64"));
+    g_now_ns += 1ULL * NSEC_PER_SEC;
+    yz_safemode_note_exit("zygote64", 3000, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_INJECTED, (u32)SIGTERM,
+                          1ULL * NSEC_PER_SEC);
+    g_now_ns += 75ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 3000; /* PID reuse with distinct start_boottime */
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote64"));
+    g_now_ns += 20ULL * NSEC_PER_SEC;
+    yz_safemode_note_exit("zygote64", 3000, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_INJECTED, (u32)SIGKILL,
+                          20ULL * NSEC_PER_SEC);
+    g_now_ns += 75ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 3002;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote64"));
+    g_now_ns += 45ULL * NSEC_PER_SEC;
+    yz_safemode_note_exit("zygote64", 3002, g_cur.start_boottime,
+                          YZ_RUNTIME_STATE_INJECTED, (u32)SIGKILL,
+                          45ULL * NSEC_PER_SEC);
+    g_now_ns += 1ULL * NSEC_PER_SEC;
+
+    g_cur.tgid = 3003;
+    g_cur.start_boottime = g_now_ns;
+    assert(yz_safemode_should_skip("zygote64"));
+    assert(yz_safemode_active && g_safemode_events == 1);
+    assert(yz_safemode_zygote_crashes == 3 && strcmp(yz_safemode_zygote, "zygote64") == 0);
+
+    /* Full 8-slot table evicts oldest exited non-primary slot without evicting primary. */
+    reset_state();
+    g_cur.tgid = 4000;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("zygote64"));
+    for (int i = 0; i < 7; ++i) {{
+        char name[32];
+        snprintf(name, sizeof(name), "ondemand_%d", i);
+        g_cur.tgid = 4100 + i;
+        g_cur.start_boottime = g_now_ns;
+        assert(!yz_safemode_should_skip(name));
+        g_now_ns += 1ULL * NSEC_PER_SEC;
+        yz_safemode_note_exit(name, g_cur.tgid, g_cur.start_boottime,
+                              YZ_RUNTIME_STATE_INJECTED, (u32)SIGKILL,
+                              6ULL * NSEC_PER_SEC);
+        g_now_ns += 1ULL * NSEC_PER_SEC;
+    }}
+    g_cur.tgid = 4200;
+    g_cur.start_boottime = g_now_ns;
+    assert(!yz_safemode_should_skip("ondemand_new"));
+    assert(yz_zygote_guard_slot_locked("zygote64", NULL) >= 0);
+    assert(yz_zygote_guard_slot_locked("ondemand_0", NULL) < 0);
+    assert(yz_zygote_guard_slot_locked("ondemand_new", NULL) >= 0);
+    return 0;
+}}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "safemode_ondemand_test.c"
+            exe = Path(tmp) / "safemode_ondemand_test"
             src.write_text(fixture)
             subprocess.run(
                 ["gcc", "-Wall", "-Wextra", "-Werror", "-O2", str(src), "-o", str(exe)],
