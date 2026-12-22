@@ -9,6 +9,12 @@
 cmake_minimum_required(VERSION 3.24)
 project(YukiZygisk VERSION 0.7.0 LANGUAGES C CXX ASM)
 
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+  set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+  set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+
 # Drop package artifacts left by releases from before filenames became
 # ABI-explicit. The build script also performs this cleanup before staging.
 file(REMOVE

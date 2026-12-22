@@ -46,13 +46,19 @@ if(ANDROID)
   target_compile_options(
     ${ZYGISKD_TARGET}
     PRIVATE
-      -Os
+      -O2
       -flto=full
+      $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+      $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
       -ffunction-sections
       -fdata-sections
       -fvisibility=hidden
       -fvisibility-inlines-hidden
+      -fno-unwind-tables
+      -fno-asynchronous-unwind-tables
+      -fmerge-all-constants
       -fno-ident
+      -faddrsig
       -fno-semantic-interposition
   )
   target_link_options(
@@ -65,12 +71,28 @@ if(ANDROID)
       -Wl,--strip-all
       -Wl,--exclude-libs,ALL
       -Wl,-O2
-      -Wl,--lto-O3
+      -Wl,--lto-O2
       -Wl,--hash-style=gnu
       -Wl,--build-id=none
       -Wl,-z,max-page-size=16384
   )
   target_link_libraries(${ZYGISKD_TARGET} PRIVATE dl)
+
+  get_filename_component(_LLVM_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  find_program(LLVM_STRIP NAMES llvm-strip HINTS "${_LLVM_TOOLCHAIN_BIN}" NO_DEFAULT_PATH)
+  if(NOT LLVM_STRIP)
+    find_program(LLVM_STRIP NAMES llvm-strip)
+  endif()
+  if(NOT LLVM_STRIP AND CMAKE_STRIP)
+    set(LLVM_STRIP "${CMAKE_STRIP}")
+  endif()
+  if(LLVM_STRIP)
+    add_custom_command(TARGET ${ZYGISKD_TARGET} POST_BUILD
+      COMMAND ${LLVM_STRIP}
+        --strip-all
+        --remove-section=.comment
+        $<TARGET_FILE:${ZYGISKD_TARGET}>)
+  endif()
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(${ZYGISKD_TARGET} PRIVATE dl Threads::Threads)

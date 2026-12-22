@@ -30,7 +30,48 @@ target_include_directories(
 )
 
 if(ANDROID)
-  target_link_options(yzctl PRIVATE -Wl,-z,max-page-size=16384)
+  target_compile_options(
+    yzctl
+    PRIVATE
+      -O2
+      -flto=full
+      -ffunction-sections
+      -fdata-sections
+      -fvisibility=hidden
+      -fvisibility-inlines-hidden
+      -fno-ident
+      -fno-semantic-interposition
+  )
+  target_link_options(
+    yzctl
+    PRIVATE
+      -fuse-ld=lld
+      -flto=full
+      -Wl,--gc-sections
+      -Wl,--icf=safe
+      -Wl,--strip-all
+      -Wl,--exclude-libs,ALL
+      -Wl,-O2
+      -Wl,--lto-O2
+      -Wl,--hash-style=gnu
+      -Wl,-z,max-page-size=16384
+  )
+
+  get_filename_component(_LLVM_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  find_program(LLVM_STRIP NAMES llvm-strip HINTS "${_LLVM_TOOLCHAIN_BIN}" NO_DEFAULT_PATH)
+  if(NOT LLVM_STRIP)
+    find_program(LLVM_STRIP NAMES llvm-strip)
+  endif()
+  if(NOT LLVM_STRIP AND CMAKE_STRIP)
+    set(LLVM_STRIP "${CMAKE_STRIP}")
+  endif()
+  if(LLVM_STRIP)
+    add_custom_command(TARGET yzctl POST_BUILD
+      COMMAND ${LLVM_STRIP}
+        --strip-all
+        --remove-section=.comment
+        $<TARGET_FILE:yzctl>)
+  endif()
 endif()
 
 if(ANDROID AND ANDROID_STL STREQUAL "c++_shared")

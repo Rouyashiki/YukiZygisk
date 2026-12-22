@@ -51,12 +51,17 @@ if(ANDROID)
   find_library(VIOLA_ZLIB_STATIC NAMES z REQUIRED)
   set(CMAKE_FIND_LIBRARY_SUFFIXES "${viola_saved_library_suffixes}")
   target_link_libraries(viola PRIVATE "${VIOLA_ZLIB_STATIC}")
-  target_compile_options(viola_module_loader PRIVATE -Oz -flto -fPIE)
-  target_compile_options(viola_crypto PRIVATE -Oz -flto -fPIE)
-  target_compile_options(viola PRIVATE -Oz -flto -fPIE)
+  target_compile_options(viola_module_loader PRIVATE
+    -O2 -flto -fPIE -fno-unwind-tables -fno-asynchronous-unwind-tables)
+  target_compile_options(viola_crypto PRIVATE
+    -O2 -flto -fPIE -fno-unwind-tables -fno-asynchronous-unwind-tables)
+  target_compile_options(viola PRIVATE
+    -O2 -flto -fPIE -fno-unwind-tables -fno-asynchronous-unwind-tables
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
   # The tested static PIE failed before main on the target device. Use the
   # system linker/libc, with a clean launch environment and kernel VMA admission.
-  target_link_options(viola PRIVATE -pie -flto -Wl,-z,max-page-size=16384)
+  target_link_options(viola PRIVATE -pie -flto -Wl,--lto-O2 -Wl,-z,max-page-size=16384)
 else()
   find_package(ZLIB REQUIRED)
   target_link_libraries(viola PRIVATE ZLIB::ZLIB)

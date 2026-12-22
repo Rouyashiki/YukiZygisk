@@ -81,7 +81,10 @@ target_include_directories(zygisk PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../..)  # repo root for uapi/yukizygisk.h
 
 target_compile_options(zygisk PRIVATE
-    "$<$<NOT:$<CONFIG:Debug>>:-Oz>" -fno-exceptions -fno-rtti
+    "$<$<NOT:$<CONFIG:Debug>>:-O2>"
+    -fno-unwind-tables -fno-asynchronous-unwind-tables
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
     "$<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<COMPILE_LANGUAGE:C,CXX>>:-flto=full>"
     -ffunction-sections -fdata-sections -fvisibility=hidden
     # zygisk core is injected and runs across fork()+specialize, where the
@@ -90,7 +93,7 @@ target_compile_options(zygisk PRIVATE
     -fno-stack-protector
     # Core containers are released explicitly before retirement. The SDK's
     # ELF finalizer and Bionic's DSO-scoped callbacks run before self-unmapping.
-    -fno-c++-static-destructors)
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-c++-static-destructors>)
 target_compile_definitions(zygisk PRIVATE
     YUKIZYGISK_RUNTIME_LOG=1
     YUKIZYGISK_LOG_SOURCE=1)
@@ -101,8 +104,9 @@ target_link_options(zygisk PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/zygisk.
                     -Wl,-z,now -Wl,-z,relro -Wl,-Bsymbolic-functions
                     -Wl,--wrap=fork
                     -Wl,-z,max-page-size=16384
-                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Oz>"
+                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-O2>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=full>"
+                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--lto-O2>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--icf=safe>")
 
 add_library(yukizncore SHARED
@@ -126,7 +130,8 @@ target_include_directories(yukizncore PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../daemon
     ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 target_compile_options(yukizncore PRIVATE
-    "$<$<NOT:$<CONFIG:Debug>>:-Oz>"
+    "$<$<NOT:$<CONFIG:Debug>>:-O2>"
+    -fno-unwind-tables -fno-asynchronous-unwind-tables
     "$<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<COMPILE_LANGUAGE:C,CXX>>:-flto=full>"
     -ffunction-sections -fdata-sections -fvisibility=hidden
     -fno-stack-protector
@@ -143,8 +148,9 @@ target_link_options(yukizncore PRIVATE "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/yuk
                     -Wl,-z,now -Wl,-z,relro -Wl,-Bsymbolic-functions
                     -Wl,--wrap=fork
                     -Wl,-z,max-page-size=16384
-                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Oz>"
+                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-O2>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-flto=full>"
+                    "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--lto-O2>"
                     "$<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--icf=safe>")
 
 foreach(core_target IN ITEMS zygisk yukizncore)
@@ -157,7 +163,14 @@ set_target_properties(yukilinker_bootstrap PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_options(yukilinker_bootstrap PRIVATE -Wl,--strip-all)
 
-find_program(LLVM_STRIP NAMES llvm-strip)
+get_filename_component(_LLVM_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+find_program(LLVM_STRIP NAMES llvm-strip HINTS "${_LLVM_TOOLCHAIN_BIN}" NO_DEFAULT_PATH)
+if(NOT LLVM_STRIP)
+    find_program(LLVM_STRIP NAMES llvm-strip)
+endif()
+if(NOT LLVM_STRIP AND CMAKE_STRIP)
+    set(LLVM_STRIP "${CMAKE_STRIP}")
+endif()
 if(LLVM_STRIP)
     add_custom_command(TARGET zygisk POST_BUILD
         COMMAND ${LLVM_STRIP}
