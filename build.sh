@@ -31,6 +31,8 @@ SKIP_KERNEL=false
 SKIP_DAEMON=false
 SKIP_CTL=false
 SKIP_PAYLOADS=false
+SKIP_WEBUI=false
+USERSPACE_ABI="all"
 KEEP_BUILD=false
 STRIP_ANDROID=true
 VERBOSE=false
@@ -57,7 +59,7 @@ usage() {
 YukiZygisk local build and module packager.
 
 Usage:
-  ./build.sh [prepare|viola|package|kernel|daemon|ctl|payloads|webui|clean] [options]
+  ./build.sh [prepare|viola|package|kernel|daemon|ctl|payloads|userspace|webui|clean] [options]
 
 WebUI packaging requires Node.js 24 and pnpm (also available as ./build.sh webui).
 
@@ -72,6 +74,8 @@ Options:
       --skip-daemon          Reuse build/out/zygiskd64 and zygiskd32
       --skip-ctl             Reuse build/out/yzctl
       --skip-payloads        Reuse dual-ABI build/out/lib*.so payloads
+      --skip-webui           Reuse build/webui/index.html
+      --userspace-abi ABI    Target ABI for userspace (all, arm64-v8a, armeabi-v7a)
       --keep-build           Keep intermediate build directories
       --no-strip             Keep debug info in Android artifacts
       --viola-profile PROFILE official or dev (default: official)
@@ -135,6 +139,14 @@ while [[ $# -gt 0 ]]; do
 	--skip-payloads)
 		SKIP_PAYLOADS=true
 		shift
+		;;
+	--skip-webui)
+		SKIP_WEBUI=true
+		shift
+		;;
+	--userspace-abi)
+		USERSPACE_ABI="$2"
+		shift 2
 		;;
 	--keep-build)
 		KEEP_BUILD=true
@@ -406,7 +418,11 @@ build_daemon() {
 			-DANDROID_PLATFORM="$ANDROID_PLATFORM"
 			-DCMAKE_BUILD_TYPE=Release
 			-DVIOLA_BUILD_DIR="$VIOLA_CONTEXT"
+			-DYZ_BUILD_VIOLA=OFF
 		)
+		if [[ "$target_abi" == armeabi-v7a ]]; then
+			cmake_args+=(-DYZ_BUILD_YZCTL=OFF)
+		fi
 		if [[ "$VERBOSE" == true ]]; then
 			cmake_args+=("--log-level=VERBOSE")
 		fi
@@ -456,7 +472,11 @@ build_payloads() {
 			-DANDROID_PLATFORM="$ANDROID_PLATFORM"
 			-DCMAKE_BUILD_TYPE=Release
 			-DVIOLA_BUILD_DIR="$VIOLA_CONTEXT"
+			-DYZ_BUILD_VIOLA=OFF
 		)
+		if [[ "$target_abi" == armeabi-v7a ]]; then
+			cmake_args+=(-DYZ_BUILD_YZCTL=OFF)
+		fi
 		if [[ "$VERBOSE" == true ]]; then
 			cmake_args+=("--log-level=VERBOSE")
 		fi
@@ -498,6 +518,7 @@ build_ctl() {
 		-DANDROID_PLATFORM="$ANDROID_PLATFORM"
 		-DCMAKE_BUILD_TYPE=Release
 		-DVIOLA_BUILD_DIR="$VIOLA_CONTEXT"
+		-DYZ_BUILD_VIOLA=OFF
 	)
 	if [[ "$VERBOSE" == true ]]; then
 		cmake_args+=("--log-level=VERBOSE")
@@ -510,6 +531,88 @@ build_ctl() {
 	cp "$bin" "$OUT_DIR/yzctl"
 	strip_android_file --strip-all "$OUT_DIR/yzctl"
 	chmod 0755 "$OUT_DIR/yzctl"
+}
+
+build_userspace() {
+	local abis=()
+	case "$USERSPACE_ABI" in
+	all)
+		abis=(arm64-v8a armeabi-v7a)
+		;;
+	arm64-v8a | armeabi-v7a)
+		abis=("$USERSPACE_ABI")
+		;;
+	*)
+		die "invalid --userspace-abi: $USERSPACE_ABI (expected all, arm64-v8a, or armeabi-v7a)"
+		;;
+	esac
+
+	rm -f "$OUT_DIR/libzygisk.so" "$OUT_DIR/libyukilinker.so" \
+		"$OUT_DIR/libyukilinker32.so" "$OUT_DIR/libyukilinker64.so" \
+		"$OUT_DIR/libyukizncore.so"
+
+	check_common_deps
+	find_ndk
+	[[ -f "$ANDROID_NDK/build/cmake/android.toolchain.cmake" ]] ||
+		die "invalid Android NDK: $ANDROID_NDK"
+
+	mkdir -p "$OUT_DIR"
+	local target_abi suffix daemon_bin subdir src lib bin
+	local targets=()
+	for target_abi in "${abis[@]}"; do
+		if [[ "$target_abi" == armeabi-v7a ]]; then
+			suffix="32"
+			daemon_bin="zygiskd32"
+			targets=(zygiskd32 zygisk yukilinker_bootstrap yukizncore)
+		else
+			suffix="64"
+			daemon_bin="zygiskd64"
+			targets=(zygiskd64 yzctl zygisk yukilinker_bootstrap yukizncore)
+		fi
+		subdir="$BUILD_DIR/$target_abi"
+		local cmake_args=(
+			-S "$PROJECT_ROOT"
+			-B "$subdir"
+			-G Ninja
+			-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake"
+			-DANDROID_ABI="$target_abi"
+			-DANDROID_PLATFORM="$ANDROID_PLATFORM"
+			-DCMAKE_BUILD_TYPE=Release
+			-DVIOLA_BUILD_DIR="$VIOLA_CONTEXT"
+			-DYZ_BUILD_VIOLA=OFF
+		)
+		if [[ "$target_abi" == armeabi-v7a ]]; then
+			cmake_args+=(-DYZ_BUILD_YZCTL=OFF)
+		fi
+		if [[ "$VERBOSE" == true ]]; then
+			cmake_args+=("--log-level=VERBOSE")
+		fi
+		info "Build userspace ($target_abi, $ANDROID_PLATFORM)"
+		cmake "${cmake_args[@]}"
+		cmake --build "$subdir" --target "${targets[@]}"
+
+		bin="$subdir/userspace/zygisk/daemon/$daemon_bin"
+		[[ -f "$bin" ]] || die "$daemon_bin missing: $bin"
+		cp "$bin" "$OUT_DIR/$daemon_bin"
+		strip_android_file --strip-all "$OUT_DIR/$daemon_bin"
+		chmod 0755 "$OUT_DIR/$daemon_bin"
+
+		if [[ "$target_abi" == arm64-v8a ]]; then
+			bin="$subdir/userspace/yzctl/yzctl"
+			[[ -f "$bin" ]] || die "yzctl missing: $bin"
+			cp "$bin" "$OUT_DIR/yzctl"
+			strip_android_file --strip-all "$OUT_DIR/yzctl"
+			chmod 0755 "$OUT_DIR/yzctl"
+		fi
+
+		for lib in libzygisk libyloader libyukizncore; do
+			src="$subdir/userspace/zygisk/core/$lib$suffix.so"
+			[[ -f "$src" ]] || die "runtime payload output missing: $src"
+			cp "$src" "$OUT_DIR/$lib$suffix.so"
+			strip_android_file --strip-all "$OUT_DIR/$lib$suffix.so"
+			chmod 0644 "$OUT_DIR/$lib$suffix.so"
+		done
+	done
 }
 
 validate_android_platform
@@ -591,6 +694,12 @@ stage_payloads() {
 }
 
 build_webui() {
+	if [[ "$SKIP_WEBUI" == true ]]; then
+		[[ -f "$WEBUI_DIR/index.html" ]] ||
+			die "--skip-webui requested but build/webui/index.html is missing"
+		info "Skip WebUI build"
+		return
+	fi
 	need_cmd pnpm
 	info "Build module WebUI"
 	(
@@ -705,6 +814,10 @@ ctl)
 payloads)
 	prepare_viola
 	build_payloads
+	;;
+userspace)
+	prepare_viola
+	build_userspace
 	;;
 package)
 	build_webui

@@ -25,6 +25,11 @@ on:
         required: false
         default: ""
         type: string
+      skip_native_stub_check:
+        description: Skip verify-native-stub when caller already verified it once
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       kmi:
@@ -48,19 +53,37 @@ env:
 jobs:
   verify-native-stub:
     name: Verify generated native injection images
+    if: ${{ !inputs.skip_native_stub_check }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout
+        uses: actions/checkout@v6
         with:
-          submodules: recursive
           persist-credentials: false
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: ndk;30.0.16248370
-      - run: |
+
+      - name: Fetch native stub headers
+        run: |
           set -euo pipefail
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          python3 userspace/zygisk/inject/generate.py --ndk "$sdk_root/ndk/30.0.16248370"
+          git submodule update --init --depth 1 userspace/zygisk/third_party/yukiconnector ||
+            git submodule update --init userspace/zygisk/third_party/yukiconnector
+          git -C userspace/zygisk/third_party/yukiconnector submodule update --init --depth 1 third_party/yukilinker ||
+            git -C userspace/zygisk/third_party/yukiconnector submodule update --init third_party/yukilinker
+
+      - name: Select fixed Android NDK
+        run: |
+          set -euo pipefail
+          viola_ndk_root="${ANDROID_HOME:?Android SDK is unavailable}/ndk/$VIOLA_NDK_VERSION"
+          if [ ! -f "$viola_ndk_root/source.properties" ]; then
+            sdkmanager --sdk_root="$ANDROID_HOME" --install "ndk;$VIOLA_NDK_VERSION"
+          fi
+          viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
+          test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
+          printf 'ANDROID_NDK_HOME=%s\n' "$viola_ndk_root" >> "$GITHUB_ENV"
+
+      - name: Verify generated native injection images
+        run: |
+          set -euo pipefail
+          python3 userspace/zygisk/inject/generate.py --ndk "$ANDROID_NDK_HOME"
 
   prepare-viola:
     name: Prepare standalone Viola build context
@@ -120,7 +143,8 @@ jobs:
     needs: [prepare-viola, verify-native-stub]
     if: >-
       !cancelled() &&
-      needs.verify-native-stub.result == 'success' &&
+      (needs.verify-native-stub.result == 'success' ||
+       (needs.verify-native-stub.result == 'skipped' && inputs.skip_native_stub_check)) &&
       (needs.prepare-viola.result == 'success' ||
        (needs.prepare-viola.result == 'skipped' && inputs.viola_context_artifact != ''))
     runs-on: ubuntu-latest

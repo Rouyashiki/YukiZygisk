@@ -64,6 +64,47 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm build
 
+      - name: Upload WebUI build
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v6
+        with:
+          name: yukizygisk-webui
+          path: build/webui
+          if-no-files-found: error
+
+  verify-native-stub:
+    name: Verify generated native injection images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Fetch native stub headers
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 userspace/zygisk/third_party/yukiconnector ||
+            git submodule update --init userspace/zygisk/third_party/yukiconnector
+          git -C userspace/zygisk/third_party/yukiconnector submodule update --init --depth 1 third_party/yukilinker ||
+            git -C userspace/zygisk/third_party/yukiconnector submodule update --init third_party/yukilinker
+
+      - name: Select fixed Android NDK
+        run: |
+          set -euo pipefail
+          viola_ndk_root="${ANDROID_HOME:?Android SDK is unavailable}/ndk/$VIOLA_NDK_VERSION"
+          if [ ! -f "$viola_ndk_root/source.properties" ]; then
+            sdkmanager --sdk_root="$ANDROID_HOME" --install "ndk;$VIOLA_NDK_VERSION"
+          fi
+          viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
+          test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
+          printf 'ANDROID_NDK_HOME=%s\n' "$viola_ndk_root" >> "$GITHUB_ENV"
+
+      - name: Verify generated native injection images
+        run: |
+          set -euo pipefail
+          python3 userspace/zygisk/inject/generate.py --ndk "$ANDROID_NDK_HOME"
+
   prepare-viola:
     name: Prepare public Viola build context
     runs-on: ubuntu-latest
@@ -82,9 +123,6 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements-viola.txt
 
-      - name: Test kernel policy callback binding and publication
-        run: python3 kernel/tests/test_policy_publish.py -v
-
       - name: Install certificate verification dependencies
         run: python3 -m pip install -r tools/requirements-viola.txt
 
@@ -98,9 +136,6 @@ jobs:
           viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
           test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
           printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK=%s\n' "$viola_ndk_root" "$viola_ndk_root" >> "$GITHUB_ENV"
-
-      - name: Test Viola verification
-        run: python3 -m unittest discover -s tests/viola -p 'test_*.py'
 
       - name: Build fixed-trust Viola and loader identity
         run: |
@@ -127,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   build-lkm:
-    needs: prepare-viola
+    needs: [prepare-viola, verify-native-stub]
     strategy:
       fail-fast: false
       matrix:
@@ -146,10 +181,84 @@ jobs:
       kmi: ${{ matrix.kmi }}
       ddk_release: "20261202"
       viola_context_artifact: yukizygisk-viola-context
+      skip_native_stub_check: true
 
   build-userspace:
-    name: Build ARM userspace
+    name: Build ARM userspace (${{ matrix.abi }})
     needs: prepare-viola
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements-viola.txt
+
+      - name: Install certificate verification dependencies
+        run: python3 -m pip install -r tools/requirements-viola.txt
+
+      - name: Select fixed Android NDK
+        run: |
+          set -euo pipefail
+          viola_ndk_root="${ANDROID_HOME:?Android SDK is unavailable}/ndk/$VIOLA_NDK_VERSION"
+          if [ ! -f "$viola_ndk_root/source.properties" ]; then
+            sdkmanager --sdk_root="$ANDROID_HOME" --install "ndk;$VIOLA_NDK_VERSION"
+          fi
+          viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
+          test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
+          printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK=%s\n' "$viola_ndk_root" "$viola_ndk_root" >> "$GITHUB_ENV"
+
+      - name: Download shared public build context
+        uses: actions/download-artifact@v7
+        with:
+          name: yukizygisk-viola-context
+          path: build/viola
+
+      - name: Build daemon, control client, and runtime payloads
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_NDK_HOME:-}"
+          ./build.sh userspace --userspace-abi "${{ matrix.abi }}"
+
+      - name: Upload arm64-v8a userspace artifacts
+        if: matrix.abi == 'arm64-v8a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: yukizygisk-userspace-arm64-v8a
+          path: |
+            build/out/zygiskd64
+            build/out/yzctl
+            build/out/libzygisk64.so
+            build/out/libyloader64.so
+            build/out/libyukizncore64.so
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a userspace artifacts
+        if: matrix.abi == 'armeabi-v7a'
+        uses: actions/upload-artifact@v6
+        with:
+          name: yukizygisk-userspace-armeabi-v7a
+          path: |
+            build/out/zygiskd32
+            build/out/libzygisk32.so
+            build/out/libyloader32.so
+            build/out/libyukizncore32.so
+          if-no-files-found: error
+
+  test-userspace:
+    name: Validate module scripts and host suites
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -174,71 +283,61 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends busybox dash util-linux
 
-      - name: Select fixed Android NDK
+      - name: Run module, Viola, and host tests in parallel
         run: |
           set -euo pipefail
-          viola_ndk_root="${ANDROID_HOME:?Android SDK is unavailable}/ndk/$VIOLA_NDK_VERSION"
-          if [ ! -f "$viola_ndk_root/source.properties" ]; then
-            sdkmanager --sdk_root="$ANDROID_HOME" --install "ndk;$VIOLA_NDK_VERSION"
-          fi
-          viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
-          test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
-          printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK=%s\n' "$viola_ndk_root" "$viola_ndk_root" >> "$GITHUB_ENV"
+          logdir="$(mktemp -d)"
+          trap 'rm -rf -- "$logdir"' EXIT
+          names=()
+          pids=()
+          launch() {
+            local name="$1"
+            shift
+            names+=("$name")
+            "$@" >"$logdir/$name.log" 2>&1 &
+            pids+=("$!")
+          }
+          launch shell-and-module bash -c '
+            set -euo pipefail
+            bash -n build.sh tests/module-kmi.sh
+            sh -n module/*.sh
+            shellcheck build.sh tests/ddk-targets.sh tests/module-kmi.sh module/*.sh
+            bash tests/ddk-targets.sh
+            ./tests/module-kmi.sh
+            python3 kernel/tests/test_policy_publish.py -v
+            python3 tests/module-integrity.py
+            python3 tests/module-late-load.py
+            python3 userspace/zygisk/tests/run_manager_environment_tests.py
+          '
+          launch viola python3 -m unittest discover -s tests/viola -p 'test_*.py'
+          launch caller-anchor python3 userspace/zygisk/tests/run_caller_anchor_tests.py --build-dir /tmp/yz_ca
+          launch soinfo-layout python3 userspace/zygisk/tests/run_soinfo_layout_tests.py --build-dir /tmp/yz_sl
+          launch mount-ns sudo python3 userspace/zygisk/tests/run_mount_ns_tests.py
+          launch host-tests sudo python3 userspace/zygisk/tests/run_host_tests.py
 
-      - name: Download shared public build context
-        uses: actions/download-artifact@v7
-        with:
-          name: yukizygisk-viola-context
-          path: build/viola
-
-      - name: Validate module scripts
-        run: |
-          set -euo pipefail
-          bash -n build.sh tests/module-kmi.sh
-          sh -n module/*.sh
-          shellcheck build.sh tests/ddk-targets.sh tests/module-kmi.sh module/*.sh
-          bash tests/ddk-targets.sh
-          ./tests/module-kmi.sh
-          python3 tests/module-integrity.py
-          python3 tests/module-late-load.py
-          python3 userspace/zygisk/tests/run_manager_environment_tests.py
-          python3 userspace/zygisk/tests/run_caller_anchor_tests.py --build-dir /tmp/yz_ca
-          python3 userspace/zygisk/tests/run_soinfo_layout_tests.py --build-dir /tmp/yz_sl
-          sudo python3 userspace/zygisk/tests/run_mount_ns_tests.py
-          sudo python3 userspace/zygisk/tests/run_host_tests.py
-
-      - name: Build daemon, control client, and runtime payloads
-        run: |
-          set -euo pipefail
-          test -n "${ANDROID_NDK_HOME:-}"
-          ./build.sh daemon
-          ./build.sh ctl
-          ./build.sh payloads
-
-      - name: Upload userspace artifacts
-        uses: actions/upload-artifact@v6
-        with:
-          name: yukizygisk-userspace-arm64-v8a
-          path: |
-            build/out/zygiskd64
-            build/out/zygiskd32
-            build/out/yzctl
-            build/out/libzygisk64.so
-            build/out/libzygisk32.so
-            build/out/libyloader64.so
-            build/out/libyloader32.so
-            build/out/libyukizncore64.so
-            build/out/libyukizncore32.so
-          if-no-files-found: error
+          failed=0
+          for i in "${!pids[@]}"; do
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::${names[$i]} (exit $rc)"
+            cat "$logdir/${names[$i]}.log"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   package:
     name: Package all KMIs
     if: github.event_name != 'pull_request'
     needs:
       - build-webui
+      - verify-native-stub
       - prepare-viola
       - build-lkm
       - build-userspace
+      - test-userspace
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -247,18 +346,6 @@ jobs:
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.28.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: pnpm
-          cache-dependency-path: webui/pnpm-lock.yaml
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -280,6 +367,12 @@ jobs:
           viola_ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$viola_ndk_root/source.properties" | tr -d '\r')"
           test "$viola_ndk_revision" = "$VIOLA_NDK_VERSION"
           printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK=%s\n' "$viola_ndk_root" "$viola_ndk_root" >> "$GITHUB_ENV"
+
+      - name: Download WebUI build
+        uses: actions/download-artifact@v7
+        with:
+          name: yukizygisk-webui
+          path: build/webui
 
       - name: Download shared public build context
         uses: actions/download-artifact@v7
@@ -303,8 +396,9 @@ jobs:
       - name: Download userspace artifacts
         uses: actions/download-artifact@v7
         with:
-          name: yukizygisk-userspace-arm64-v8a
+          pattern: yukizygisk-userspace-*
           path: build/out
+          merge-multiple: true
 
       - name: Sign and verify all-KMI module package
         env:
@@ -327,7 +421,7 @@ jobs:
           trap cleanup_signing EXIT
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           unset GPG_PRIVATE_KEY
-          ./build.sh package --all-kmis --skip-viola --skip-kernel --skip-daemon --skip-ctl --skip-payloads
+          ./build.sh package --all-kmis --skip-webui --skip-viola --skip-kernel --skip-daemon --skip-ctl --skip-payloads
           unzip -Z1 build/out/YukiZygisk-*-all-kmi-arm64-v8a.zip | sort
 
       - name: Upload module package
