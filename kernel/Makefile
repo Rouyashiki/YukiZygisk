@@ -13,9 +13,11 @@ else
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 KBUILD_ARGS := M=$(CURDIR)
-# Keep Linux 6.18 external-module outputs beside the sources, as on older DDKs.
-KMI := $(notdir $(patsubst %/,%,$(KDIR)))
-ifneq ($(filter android17-6.18 android17-6.18-kg5 android17-6.18-kg6,$(KMI)),)
+KERNEL_RELEASE := $(shell cat $(KDIR)/include/config/kernel.release 2>/dev/null)
+KERNEL_HAS_MO := $(shell echo "$(KERNEL_RELEASE)" | \
+	awk -F. '{print ($$1 > 6 || ($$1 == 6 && $$2 >= 13))}')
+# Linux 6.13 added MO= for a separate module output directory.
+ifeq ($(KERNEL_HAS_MO),1)
 KBUILD_ARGS += MO=$(CURDIR)
 endif
 
