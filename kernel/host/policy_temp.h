@@ -10,6 +10,9 @@
 #ifndef _YUKIZYGISK_HOST_POLICY_TEMP_H
 #define _YUKIZYGISK_HOST_POLICY_TEMP_H
 
+struct yz_policy_key;
+
 void yz_policy_temp_reset(void);
+u32 yz_policy_temp_owned_av_locked(const struct yz_policy_key *key);
 
 #endif /* _YUKIZYGISK_HOST_POLICY_TEMP_H */

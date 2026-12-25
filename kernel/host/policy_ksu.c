@@ -8,8 +8,10 @@
 #include "host/runtime.h"
 
 #define KSU_ADVANCE_TYPES "ksu_advance_original_types"
+#define KSU_ON_AVC_RESET "ksu_selinux_hide_on_avc_reset"
 
 static typeof(&yz_ksu_policy_advance) advance_types;
+static void (*on_avc_reset)(void);
 static struct module *ksu_module;
 
 YZ_LEGACY_INDIRECT_CALL bool yz_ksu_policy_advance(struct policydb *new_db,
@@ -21,15 +23,36 @@ YZ_LEGACY_INDIRECT_CALL bool yz_ksu_policy_advance(struct policydb *new_db,
 	       advance_types(new_db, old_db, old_generation, new_generation);
 }
 
-static unsigned long advance_address(void)
+YZ_LEGACY_INDIRECT_CALL void yz_ksu_on_avc_reset(void)
+{
+	if (on_avc_reset)
+		on_avc_reset();
+}
+
+static unsigned long ksu_callback_address(const char *name,
+					  const char *cfi_name)
 {
 #if defined(CONFIG_CFI_CLANG) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-	unsigned long address = yz_lookup_name_quiet(KSU_ADVANCE_TYPES ".cfi_jt");
+	unsigned long address = yz_lookup_name_quiet(cfi_name);
 
 	if (address)
 		return address;
+#else
+	(void)cfi_name;
 #endif
-	return yz_lookup_name_quiet(KSU_ADVANCE_TYPES);
+	return yz_lookup_name_quiet(name);
+}
+
+static unsigned long advance_address(void)
+{
+	return ksu_callback_address(KSU_ADVANCE_TYPES,
+				    KSU_ADVANCE_TYPES ".cfi_jt");
+}
+
+static unsigned long avc_reset_address(void)
+{
+	return ksu_callback_address(KSU_ON_AVC_RESET,
+				    KSU_ON_AVC_RESET ".cfi_jt");
 }
 
 static YZ_LEGACY_INDIRECT_CALL struct module *pin_advance_owner(unsigned long address)
@@ -57,9 +80,31 @@ static YZ_LEGACY_INDIRECT_CALL struct module *pin_advance_owner(unsigned long ad
 	return owner;
 }
 
+static YZ_LEGACY_INDIRECT_CALL bool
+callback_matches_owner(unsigned long address, unsigned long text,
+		       unsigned long end)
+{
+	typeof(&__module_text_address) module_at;
+	bool same_owner;
+
+	if (!address)
+		return false;
+	if (!ksu_module)
+		return text && text <= address && address < end;
+
+	module_at = (void *)yz_lookup_callable_quiet("__module_text_address");
+	if (!module_at)
+		return false;
+
+	preempt_disable();
+	same_owner = module_at(address) == ksu_module;
+	preempt_enable();
+	return same_owner && avc_reset_address() == address;
+}
+
 void yz_ksu_policy_bind(void)
 {
-	unsigned long address, text, end;
+	unsigned long address, reset_addr, text, end;
 
 	if (advance_types || READ_ONCE(yz_root_owner) != YZ_ROOT_OWNER_KERNELSU)
 		return;
@@ -76,6 +121,9 @@ void yz_ksu_policy_bind(void)
 	}
 
 	advance_types = (typeof(advance_types))address;
+	reset_addr = avc_reset_address();
+	if (callback_matches_owner(reset_addr, text, end))
+		on_avc_reset = (typeof(on_avc_reset))reset_addr;
 	pr_info("yukizygisk: temporary SELinux policy synchronizes KernelSU original types (%s)\n",
 		ksu_module ? module_name(ksu_module) : "built-in");
 	return;
@@ -85,6 +133,7 @@ unavailable:
 
 void yz_ksu_policy_unbind(void)
 {
+	on_avc_reset = NULL;
 	advance_types = NULL;
 	module_put(ksu_module);
 	ksu_module = NULL;

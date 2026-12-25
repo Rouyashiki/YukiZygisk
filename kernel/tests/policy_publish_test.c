@@ -54,6 +54,7 @@ struct policydb {
 		u32 nprim;
 	} p_types;
 	u32 allowed;
+	u32 attr_allowed;
 };
 struct selinux_policy {
 	struct policydb policydb;
@@ -121,9 +122,12 @@ static int yz_policy_apply_av(struct policydb *db, const struct yz_policy_key *k
 	return 0;
 }
 
-static u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *k)
+u32 yz_policy_temp_owned_av_locked(const struct yz_policy_key *key);
+
+static u32 yz_policy_base_permanent_allowed_av(const struct yz_policy_key *k)
 {
-	return state.policy->policydb.allowed;
+	return (state.policy->policydb.allowed & ~yz_policy_temp_owned_av_locked(k)) |
+	       state.policy->policydb.attr_allowed;
 }
 
 static bool host_advance(struct policydb *new_db, struct policydb *old_db, u32 old_gen, u32 new_gen)
@@ -219,6 +223,13 @@ int main(void)
 	assert(yz_policy_base_commit_allow_locked(&key, 2, &bad_key, 4, NULL, 0, NULL, 0) ==
 	       -EINVAL);
 	assert(!advances && !publications && state.policy->policydb.allowed == 1);
+	{
+		u32 lease = 99, commit = 99;
+		state.policy->policydb.attr_allowed = 2;
+		assert(!yz_policy_temp_plan_allow_locked(&key, 3, &lease, &commit));
+		assert(lease == 0 && commit == 0);
+		state.policy->policydb.attr_allowed = 0;
+	}
 	yz_policy_base_unlock();
 
 	grant();

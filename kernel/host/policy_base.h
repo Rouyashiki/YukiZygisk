@@ -54,6 +54,7 @@ int yz_policy_base_get_execmem_key(const struct cred *cred,
 				   size_t src_name_size);
 
 u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *key);
+u32 yz_policy_base_permanent_allowed_av(const struct yz_policy_key *key);
 int yz_policy_base_commit_allow_locked(
 	const struct yz_policy_key *file_key, u32 file_av,
 	const struct yz_policy_key *dir_key, u32 dir_av,

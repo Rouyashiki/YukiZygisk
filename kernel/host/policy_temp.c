@@ -96,6 +96,11 @@ static u32 yz_policy_temp_mask_locked(const struct yz_policy_key *key)
 	return mask;
 }
 
+u32 yz_policy_temp_owned_av_locked(const struct yz_policy_key *key)
+{
+	return key ? yz_policy_temp_mask_locked(key) : 0;
+}
+
 static int yz_policy_temp_validate_add_locked(const struct yz_policy_key *key,
 					      u32 av)
 {
@@ -201,7 +206,7 @@ static int yz_policy_temp_plan_allow_locked(const struct yz_policy_key *key,
 					    u32 required_av, u32 *state_av,
 					    u32 *commit_av)
 {
-	u32 direct_av;
+	u32 perm_av;
 	u32 owned_av;
 	u32 request_av;
 	int ret;
@@ -214,9 +219,9 @@ static int yz_policy_temp_plan_allow_locked(const struct yz_policy_key *key,
 	if (!required_av)
 		return 0;
 
-	direct_av = yz_policy_base_direct_allowed_av(key);
 	owned_av = yz_policy_temp_mask_locked(key);
-	request_av = required_av & (~direct_av | owned_av);
+	perm_av = yz_policy_base_permanent_allowed_av(key);
+	request_av = required_av & ~perm_av;
 	if (!request_av)
 		return 0;
 

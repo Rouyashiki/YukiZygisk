@@ -43,8 +43,13 @@ class PolicyPublishTest(unittest.TestCase):
         ksu = (tests.parent / 'host/policy_ksu.c').read_text()
         run_fixture(tests / 'policy_ksu_bind_test.c', [
             re.search(r'^#define KSU_ADVANCE_TYPES .+$', ksu, re.M).group(),
+            re.search(r'^#define KSU_ON_AVC_RESET .+$', ksu, re.M).group(),
+            definition(ksu, 'yz_ksu_on_avc_reset'),
+            definition(ksu, 'ksu_callback_address'),
             definition(ksu, 'advance_address'),
+            definition(ksu, 'avc_reset_address'),
             definition(ksu, 'pin_advance_owner'),
+            definition(ksu, 'callback_matches_owner'),
             definition(ksu, 'yz_ksu_policy_bind'),
             definition(ksu, 'yz_ksu_policy_unbind'),
         ])

@@ -11,6 +11,7 @@ struct policydb;
 void yz_ksu_policy_bind(void);
 bool yz_ksu_policy_advance(struct policydb *new_db, struct policydb *old_db,
 			   u32 old_generation, u32 new_generation);
+void yz_ksu_on_avc_reset(void);
 void yz_ksu_policy_unbind(void);
 
 #endif

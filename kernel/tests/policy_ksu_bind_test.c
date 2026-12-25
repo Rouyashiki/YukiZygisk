@@ -17,14 +17,20 @@ struct module {
 	enum module_state state;
 	int refs;
 };
-static struct module host = {"kernelsu", MODULE_STATE_LIVE, 0}, *ksu_module;
+static struct module host = {"kernelsu", MODULE_STATE_LIVE, 0};
+static struct module foreign = {"other", MODULE_STATE_LIVE, 0};
+static struct module *ksu_module;
 static void (*advance_types)(void);
-static unsigned long entry, jump_table, text_start, text_end;
-static int lookups, preempt_depth;
+static void (*on_avc_reset)(void);
+static unsigned long entry, jump_table, reset_entry, reset_jump_table;
+static unsigned long text_start, text_end;
+static struct module *reset_owner = &host;
+static int lookups, preempt_depth, reset_calls;
 static bool replace_on_pin, unload_on_pin;
 
 static void callback(void) {}
 static void thunk(void) {}
+static void reset_cb(void) { ++reset_calls; }
 
 static unsigned long yz_lookup_name_quiet(const char *name)
 {
@@ -35,14 +41,22 @@ static unsigned long yz_lookup_name_quiet(const char *name)
 		return text_end;
 	if (!strcmp(name, "ksu_advance_original_types.cfi_jt"))
 		return jump_table;
-	assert(!strcmp(name, "ksu_advance_original_types"));
-	return entry;
+	if (!strcmp(name, "ksu_advance_original_types"))
+		return entry;
+	if (!strcmp(name, "ksu_selinux_hide_on_avc_reset.cfi_jt"))
+		return reset_jump_table;
+	assert(!strcmp(name, "ksu_selinux_hide_on_avc_reset"));
+	return reset_entry;
 }
 
 static struct module *__module_text_address(unsigned long address)
 {
 	assert(preempt_depth == 1);
-	return address == entry || address == jump_table ? &host : NULL;
+	if (address == entry || address == jump_table)
+		return &host;
+	if (address == reset_entry || address == reset_jump_table)
+		return reset_owner;
+	return NULL;
 }
 
 static unsigned long yz_lookup_callable_quiet(const char *name)
@@ -83,11 +97,11 @@ int main(void)
 {
 	yz_root_owner = YZ_ROOT_OWNER_KERNELPATCH;
 	yz_ksu_policy_bind();
-	assert(!lookups && !advance_types);
+	assert(!lookups && !advance_types && !on_avc_reset);
 
 	yz_root_owner = YZ_ROOT_OWNER_KERNELSU;
 	yz_ksu_policy_bind();
-	assert(!advance_types && !host.refs);
+	assert(!advance_types && !on_avc_reset && !host.refs);
 
 	entry = (unsigned long)callback;
 	host.state = MODULE_STATE_COMING;
@@ -103,19 +117,38 @@ int main(void)
 	yz_ksu_policy_bind();
 	assert(!advance_types && !host.refs);
 
+	/* Reject optional avc_reset callback from a different unpinned module. */
 	entry = (unsigned long)callback;
+	reset_entry = (unsigned long)reset_cb;
+	reset_owner = &foreign;
 	replace_on_pin = false;
 	yz_ksu_policy_bind();
-	yz_ksu_policy_bind();
-	assert(advance_types == callback && host.refs == 1);
+	assert(advance_types == callback && !on_avc_reset && host.refs == 1);
+	yz_ksu_on_avc_reset();
+	assert(reset_calls == 0);
 	yz_ksu_policy_unbind();
-	assert(!advance_types && !host.refs);
+	assert(!advance_types && !on_avc_reset && !host.refs);
 
-	jump_table = (unsigned long)thunk;
-	text_start = jump_table;
-	text_end = jump_table + 1;
+	/* Accept optional avc_reset callback from the same pinned module. */
+	reset_owner = &host;
 	yz_ksu_policy_bind();
-	assert(advance_types == thunk && !host.refs);
+	yz_ksu_policy_bind();
+	assert(advance_types == callback && on_avc_reset == reset_cb && host.refs == 1);
+	yz_ksu_on_avc_reset();
+	assert(reset_calls == 1);
 	yz_ksu_policy_unbind();
+	assert(!advance_types && !on_avc_reset && !host.refs);
+
+	/* Built-in kernel text: reject module reset_entry, accept built-in reset_jump_table. */
+	jump_table = (unsigned long)thunk;
+	reset_jump_table = (unsigned long)reset_cb;
+	text_start = jump_table < reset_jump_table ? jump_table : reset_jump_table;
+	text_end = (jump_table > reset_jump_table ? jump_table : reset_jump_table) + 1;
+	yz_ksu_policy_bind();
+	assert(advance_types == thunk && on_avc_reset == reset_cb && !host.refs);
+	yz_ksu_on_avc_reset();
+	assert(reset_calls == 2);
+	yz_ksu_policy_unbind();
+	assert(!advance_types && !on_avc_reset);
 	return 0;
 }

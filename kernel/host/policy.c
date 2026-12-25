@@ -75,6 +75,7 @@ static void
 yz_policy_cancel_edit_locked(struct yz_policy_edit *edit);
 static void
 yz_policy_commit_edit_locked(struct yz_policy_edit *edit);
+static YZ_LEGACY_INDIRECT_CALL void yz_policy_notify_policyload(u32 seqno);
 
 static DEFINE_MUTEX(yz_policy_lock);
 static struct selinux_state *yz_selinux_state;
@@ -368,6 +369,110 @@ u32 yz_policy_base_direct_allowed_av(const struct yz_policy_key *key)
 	return yz_policy_direct_allowed_av_locked(&policy->policydb, key);
 }
 
+static u32
+yz_policy_uncond_allowed_av_raw(struct policydb *db, u32 src_type, u32 tgt_type,
+				u16 tclass, u32 exclude_concrete_av)
+{
+	struct avtab_key avkey = {
+		.target_class = tclass,
+		.specified = AVTAB_ALLOWED,
+	};
+	struct ebitmap *sattr, *tattr;
+	struct ebitmap_node *snode, *tnode;
+	struct avtab_node *node;
+	unsigned int i, j;
+	u32 allowed;
+
+	if (!db || !src_type || src_type > db->p_types.nprim || !tgt_type ||
+	    tgt_type > db->p_types.nprim || !tclass)
+		return 0;
+
+	allowed = yz_policy_direct_allowed_av_locked(
+		      db, &(struct yz_policy_key){.src_type = src_type,
+						  .tgt_type = tgt_type,
+						  .tclass = tclass}) &
+		  ~exclude_concrete_av;
+	if (!db->type_attr_map_array)
+		return allowed;
+
+	sattr = &db->type_attr_map_array[src_type - 1];
+	tattr = &db->type_attr_map_array[tgt_type - 1];
+	ebitmap_for_each_positive_bit(sattr, snode, i)
+	{
+		ebitmap_for_each_positive_bit(tattr, tnode, j)
+		{
+			if (i + 1 == src_type && j + 1 == tgt_type)
+				continue;
+			avkey.source_type = i + 1;
+			avkey.target_type = j + 1;
+			node = yz_call_avtab_search_node(&db->te_avtab, &avkey);
+			if (node)
+				allowed |= node->datum.u.data;
+		}
+	}
+	return allowed;
+}
+
+u32 yz_policy_base_permanent_allowed_av(const struct yz_policy_key *key)
+{
+	struct selinux_policy *policy;
+	struct policydb *db;
+	u32 src_type, tgt_type, allowed;
+	unsigned int depth;
+
+	if (!key || !yz_policy_base_ready())
+		return 0;
+
+	policy = rcu_dereference_protected(
+		yz_selinux_state->policy,
+		lockdep_is_held(&yz_selinux_state->policy_mutex));
+	if (!policy)
+		return 0;
+
+	db = &policy->policydb;
+	src_type = key->src_type;
+	tgt_type = key->tgt_type;
+	allowed = yz_policy_uncond_allowed_av_raw(
+		db, src_type, tgt_type, key->tclass,
+		yz_policy_temp_owned_av_locked(key));
+	if (!allowed || !db->type_val_to_struct)
+		return allowed;
+
+	for (depth = 0; depth < 8 && allowed; depth++) {
+		struct type_datum *src = db->type_val_to_struct[src_type - 1];
+		struct type_datum *tgt = db->type_val_to_struct[tgt_type - 1];
+		struct yz_policy_key bound_key;
+
+		if (!src)
+			return 0;
+		if (!src->bounds)
+			return allowed;
+		if (src->bounds > db->p_types.nprim)
+			return 0;
+		src_type = src->bounds;
+		if (tgt && tgt->bounds) {
+			if (tgt->bounds > db->p_types.nprim)
+				return 0;
+			tgt_type = tgt->bounds;
+		}
+		bound_key = (struct yz_policy_key){
+			.src_type = src_type,
+			.tgt_type = tgt_type,
+			.tclass = key->tclass,
+		};
+		allowed &= yz_policy_uncond_allowed_av_raw(
+			db, src_type, tgt_type, key->tclass,
+			yz_policy_temp_owned_av_locked(&bound_key));
+	}
+	if (allowed) {
+		struct type_datum *src = db->type_val_to_struct[src_type - 1];
+
+		if (src && src->bounds)
+			return 0;
+	}
+	return allowed;
+}
+
 static struct avtab_node *
 yz_policy_get_avtab_node(struct policydb *db,
 			 const struct yz_policy_key *key)
@@ -619,7 +724,12 @@ int yz_host_policy_prepare_runtime_current(void)
 	if (ret)
 		goto out_cancel;
 
-	yz_policy_commit_edit_locked(&edit);
+	{
+		u32 seqno = edit.old_policy->latest_granting + 1;
+
+		yz_policy_commit_edit_locked(&edit);
+		yz_policy_notify_policyload(seqno);
+	}
 	pr_info("yukizygisk: runtime SELinux communication allowed to daemon type=%s; system_server execmem allowed\n",
 		target_name);
 	ret = 0;
@@ -834,12 +944,20 @@ free_policy:
 
 static YZ_LEGACY_INDIRECT_CALL void yz_policy_reset_avc(u32 seqno)
 {
+	yz_ksu_on_avc_reset();
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	yz_avc_ss_reset(seqno);
+#else
+	yz_avc_ss_reset(yz_selinux_state->avc, seqno);
+#endif
+}
+
+static YZ_LEGACY_INDIRECT_CALL void yz_policy_notify_policyload(u32 seqno)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	yz_selnl_notify_policyload(seqno);
 	yz_selinux_status_update_policyload(seqno);
 #else
-	yz_avc_ss_reset(yz_selinux_state->avc, seqno);
 	yz_selnl_notify_policyload(seqno);
 	yz_selinux_status_update_policyload(yz_selinux_state, seqno);
 #endif
