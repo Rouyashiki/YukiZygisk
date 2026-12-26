@@ -1,9 +1,9 @@
-# Fallback fixed policy: covers all SELinux process domains so Zygisk and
-# native ZN modules work without manual per-domain allowlisting.
+# Fallback fixed policy: covers app and zygote domains so Zygisk works
+# without manual per-domain allowlisting. system_server is excluded.
 # $daemon is the authenticated daemon's actual SELinux domain.
 type yukizygisk_file file_type
 typeattribute yukizygisk_file mlstrustedobject
-allow domain domain process execmem
+allow { appdomain zygote app_zygote webview_zygote } self:process execmem
 allow domain yukizygisk_file file { open read getattr map execute }
 allow domain yukizygisk_file memfd_file { open read getattr map execute }
 allow domain $daemon fifo_file { open read write getattr }
