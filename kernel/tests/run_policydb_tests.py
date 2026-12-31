@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -59,13 +60,29 @@ standalone = (policy_root / 'kernel/host/policy.c').is_file()
 policy_dir = policy_root / ('kernel/host' if standalone else 'kernel/selinux')
 shutil.copyfile(policy_dir / 'policydb_cleanup.h', out / 'policydb_cleanup.h')
 source = (policy_dir / ('policy.c' if standalone else 'sepolicy.c')).read_text()
+def definition(name):
+    match = re.search(
+        r'^(?:static\s+)?(?:struct selinux_policy\s*\*\s*|void\s*\*\s*|(?:int|void|bool)\s+)' +
+        name + r'\([^;{}]+\)\s*\{',
+        source,
+        re.M,
+    )
+    if not match:
+        raise ValueError(f'cannot locate production definition of {name}')
+    function = source[match.start():source.index('\n}', match.end()) + 2]
+    return function if function.startswith('static ') else 'static ' + function
+
+
 name = 'yz_policy_dup' if standalone else 'ksu_dup_sepolicy'
-start = source.index(('static ' if standalone else '') + 'struct selinux_policy *' + name + '(')
-end = source.index('\n}', start) + 2
-clone = source[start:end].replace(name, 'test_dup').replace('yz_call_policydb_', 'policydb_')
+helpers = ['yz_policy_serialize'] if standalone and 'yz_policy_serialize(' in source else []
+if not standalone and 'ksu_write_sepolicy_snapshot(' in source:
+    helpers = ['serialize_policydb', 'ksu_write_sepolicy_snapshot', 'ksu_read_sepolicy_snapshot']
+elif not standalone and 'serialize_policydb(' in source:
+    helpers = ['serialize_policydb']
+clone = '\n\n'.join(definition(f) for f in [*helpers, name])
+clone = clone.replace(name, 'test_dup').replace('yz_call_policydb_', 'policydb_')
 allocators = ['kmalloc', 'kzalloc', 'kmalloc_array', 'kcalloc', 'kvcalloc', 'vmalloc',
               'kmem_cache_zalloc', 'kmem_cache_free', 'kfree', 'kvfree', 'vfree', 'kstrdup', 'kmemdup']
-import re
 clone = re.sub(r'\b(' + '|'.join(allocators) + r')\s*\(', lambda m: 'test_' + m[1] + '(', clone)
 (out / 'clone_impl.c').write_text('#include <linux/overflow.h>\n#include <linux/version.h>\n' + clone + '\n', newline='\n')
 run(wsl([args.secilc, '-M', 'true', '-c', '33', '-o', linux(out / 'fixture.bin'),

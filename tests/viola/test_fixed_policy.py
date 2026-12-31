@@ -129,7 +129,12 @@ static int yz_policy_changed(struct notifier_block *, unsigned long, void *);
 #define mutex_unlock(p) assert((*(p))-- == 1)
 #define spin_lock_irqsave(p, flags) ((flags) = 0)
 #define spin_unlock_irqrestore(p, flags) ((void)(flags))
+#define pr_err(...) ((void)0)
 #define pr_info_ratelimited(...) ((void)0)
+#define ERR_PTR(err) ((void *)(intptr_t)(err))
+#define PTR_ERR(ptr) ((intptr_t)(ptr))
+#define IS_ERR(ptr) ((uintptr_t)(ptr) >= (uintptr_t)-4095)
+#define IS_ERR_OR_NULL(ptr) (!(ptr) || IS_ERR(ptr))
 struct cred { u32 sid; };
 struct context { u32 type; };
 struct symtab { u32 nprim; };
@@ -226,6 +231,7 @@ static const struct yz_fixed_rule yz_fixed_rules[] = {{"domain", "$daemon", "fd"
         fixture += host[cache:host.index('static int yz_fixed_capabilities(', cache)]
         fixture += function(host, 'int yz_fixed_policy_verify(')
         fixture += function(host, 'static int yz_policy_changed(')
+        fixture += function(host, 'static void *yz_policy_serialize(')
         fixture += function(host, 'static int yz_policy_serialized_len(')
         for signature in ('int yz_fixed_policy_bind_daemon(', 'bool yz_fixed_policy_active(',
                           'bool yz_fixed_policy_ready(', 'void yz_fixed_policy_status('):
@@ -239,10 +245,6 @@ struct file { struct inode *inode; const struct cred *f_cred; };
 #define yz_fp_inode(inode) (&(inode)->security)
 #define yz_fp_state (&selinux)
 #define yz_fp_cred_sid(cred) ((cred)->sid)
-#define ERR_PTR(err) ((void *)(intptr_t)(err))
-#define PTR_ERR(ptr) ((intptr_t)(ptr))
-#define IS_ERR(ptr) ((uintptr_t)(ptr) >= (uintptr_t)-4095)
-#define IS_ERR_OR_NULL(ptr) (!(ptr) || IS_ERR(ptr))
 #define SECCLASS_FILE 1
 #define LABEL_INITIALIZED 1
 #define TMPFS_MAGIC 42

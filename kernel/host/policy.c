@@ -754,6 +754,49 @@ static void yz_policy_destroy(struct selinux_policy *policy,
 	kfree(policy);
 }
 
+static void *yz_policy_serialize(struct policydb *db, size_t *len)
+{
+	size_t capacity;
+	size_t prev_len = 0;
+
+	if (!policydb_snapshot_capacity(db, &capacity)) {
+		pr_err("yukizygisk: SELinux policy buffer length overflow\n");
+		return ERR_PTR(-EOVERFLOW);
+	}
+
+	for (;;) {
+		void *data = vmalloc(capacity);
+		struct policy_file fp = {.data = data, .len = capacity};
+		size_t written;
+		int ret;
+
+		if (!data)
+			return ERR_PTR(-ENOMEM);
+
+		ret = yz_call_policydb_write(db, &fp);
+		written = capacity - fp.len;
+		if (!ret) {
+			*len = written;
+			return data;
+		}
+		vfree(data);
+
+		/*
+		 * put_entry() returns -EINVAL on a short buffer. Stop if a
+		 * larger buffer made no progress.
+		 */
+		if (ret != -EINVAL || written <= prev_len ||
+		    capacity > SIZE_MAX / 2) {
+			pr_err("yukizygisk: policydb_write failed: %d "
+			       "(capacity=%zu remaining=%zu)\n",
+			       ret, capacity, fp.len);
+			return ERR_PTR(ret);
+		}
+		prev_len = written;
+		capacity *= 2;
+	}
+}
+
 static struct selinux_policy *yz_policy_dup(struct selinux_policy *old_policy)
 {
 	struct selinux_policy *policy;
@@ -762,24 +805,9 @@ static struct selinux_policy *yz_policy_dup(struct selinux_policy *old_policy)
 	size_t len;
 	int ret;
 
-	if (!policydb_snapshot_capacity(&old_policy->policydb, &len)) {
-		pr_err("yukizygisk: SELinux policy buffer length overflow\n");
-		return ERR_PTR(-EOVERFLOW);
-	}
-	data = vmalloc(len);
-	if (!data)
-		return ERR_PTR(-ENOMEM);
-
-	fp.data = data;
-	fp.len = len;
-	ret = yz_call_policydb_write(&old_policy->policydb, &fp);
-	if (ret) {
-		pr_err("yukizygisk: policydb_write failed: %d (capacity=%zu "
-		       "remaining=%zu)\n",
-		       ret, len, fp.len);
-		goto out_free_data;
-	}
-	len -= fp.len;
+	data = yz_policy_serialize(&old_policy->policydb, &len);
+	if (IS_ERR(data))
+		return ERR_CAST(data);
 
 #ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
 	if (len >= 24) {
@@ -827,10 +855,7 @@ out_free_data:
 
 static int yz_policy_serialized_len(struct selinux_policy *old, size_t *len)
 {
-	struct policy_file fp;
-	size_t capacity;
 	void *data;
-	int ret;
 
 	if (old == READ_ONCE(yz_sized_policy) &&
 	    old->latest_granting == yz_sized_seqno &&
@@ -839,18 +864,11 @@ static int yz_policy_serialized_len(struct selinux_policy *old, size_t *len)
 		*len = old->policydb.len;
 		return 0;
 	}
-	if (!policydb_snapshot_capacity(&old->policydb, &capacity))
-		return -EOVERFLOW;
-	data = vmalloc(capacity);
-	if (!data)
-		return -ENOMEM;
-	fp.data = data;
-	fp.len = capacity;
-	ret = yz_call_policydb_write(&old->policydb, &fp);
-	if (!ret)
-		*len = capacity - fp.len;
+	data = yz_policy_serialize(&old->policydb, len);
+	if (IS_ERR(data))
+		return PTR_ERR(data);
 	vfree(data);
-	return ret;
+	return 0;
 }
 
 static struct selinux_policy *yz_policy_dup_avtab(struct selinux_policy *old)

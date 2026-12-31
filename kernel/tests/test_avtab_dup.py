@@ -43,9 +43,21 @@ typedef uint32_t u32;
 #define PTR_ERR(ptr) ((intptr_t)(ptr))
 #define IS_ERR(ptr) ((uintptr_t)(ptr) >= (uintptr_t)-4095)
 #define cond_resched() (++resched_calls)
-#define vmalloc(n) malloc(n)
+#define pr_err(...) ((void)0)
+#define vmalloc(n) test_vmalloc(n)
 #define vfree(p) free(p)
 #define kfree(p) free(p)
+
+static int fail_vmalloc_at;
+static int vmalloc_calls;
+
+static void *test_vmalloc(size_t n)
+{
+    ++vmalloc_calls;
+    if (fail_vmalloc_at && vmalloc_calls == fail_vmalloc_at)
+        return NULL;
+    return malloc(n);
+}
 
 static void *kmemdup(const void *src, size_t len, int flags)
 {
@@ -115,6 +127,10 @@ static u32 yz_sized_seqno;
 static u32 yz_sized_nel;
 static u32 yz_sized_types;
 static size_t serialized_bytes = 256;
+static size_t initial_capacity;
+static bool fail_capacity_overflow;
+static bool stall_write;
+static int fail_write_err;
 static unsigned write_calls;
 static unsigned resched_calls;
 static u32 forced_nslot;
@@ -126,7 +142,9 @@ static int insert_calls;
 static bool policydb_snapshot_capacity(const struct policydb *p, size_t *cap)
 {
     (void)p;
-    *cap = serialized_bytes + 16;
+    if (fail_capacity_overflow)
+        return false;
+    *cap = initial_capacity ? initial_capacity : serialized_bytes + 16;
     return true;
 }
 
@@ -134,6 +152,17 @@ static int yz_call_policydb_write(struct policydb *db, struct policy_file *fp)
 {
     (void)db;
     ++write_calls;
+    if (fail_write_err)
+        return fail_write_err;
+    if (stall_write) {
+        if (fp->len >= 4)
+            fp->len -= 4;
+        return -EINVAL;
+    }
+    if (fp->len < serialized_bytes) {
+        fp->len = 0;
+        return -EINVAL;
+    }
     fp->len -= serialized_bytes;
     return 0;
 }
@@ -263,6 +292,7 @@ yz_call_avtab_insert_nonunique(struct avtab *h, struct avtab_key *key,
 }
 '''
         fixture += function(policy, 'static int yz_policy_remove_avtab_node(')
+        fixture += function(policy, 'static void *yz_policy_serialize(')
         fixture += function(policy, 'static int yz_policy_serialized_len(')
         fixture += function(policy, 'static struct selinux_policy *yz_policy_dup_avtab(')
         fixture += r'''
@@ -440,6 +470,41 @@ int main(void)
     assert(yz_policy_remove_avtab_node(&same->policydb, victim) == 0);
     assert(same->policydb.te_avtab.nel == nel_before - 1);
     assert(same->policydb.len == len_before - YZ_POLICY_AVTAB_ALLOWED_SIZE);
+
+    /* 7. yz_policy_serialize doubles short buffers and stops on stall/error/OOM. */
+    yz_sized_policy = NULL;
+    size_t measured = 0;
+    serialized_bytes = 500;
+    initial_capacity = 64;
+    write_calls = 0;
+    assert(yz_policy_serialized_len(&src, &measured) == 0);
+    assert(measured == 500 && write_calls == 4);
+
+    stall_write = true;
+    write_calls = 0;
+    assert(yz_policy_serialized_len(&src, &measured) == -EINVAL);
+    assert(write_calls == 2);
+    stall_write = false;
+
+    fail_capacity_overflow = true;
+    write_calls = 0;
+    assert(yz_policy_serialized_len(&src, &measured) == -EOVERFLOW);
+    assert(write_calls == 0);
+    fail_capacity_overflow = false;
+
+    fail_write_err = -EIO;
+    write_calls = 0;
+    assert(yz_policy_serialized_len(&src, &measured) == -EIO);
+    assert(write_calls == 1);
+    fail_write_err = 0;
+
+    vmalloc_calls = 0;
+    fail_vmalloc_at = 2;
+    write_calls = 0;
+    assert(yz_policy_serialized_len(&src, &measured) == -ENOMEM);
+    assert(write_calls == 1 && vmalloc_calls == 2);
+    fail_vmalloc_at = 0;
+    initial_capacity = 0;
 
     yz_call_avtab_destroy(&same->policydb.te_avtab);
     free(same);
